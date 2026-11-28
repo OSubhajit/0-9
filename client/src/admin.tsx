@@ -50,7 +50,7 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <div aria-hidden="true" className="safe-area-top-scrim" />
+
       <main className="mx-auto w-full max-w-5xl px-4 pb-10">
         <div className="flex items-center justify-between gap-3 pt-4">
           <p className="text-xs font-semibold tracking-widest text-[var(--accent)] uppercase">
