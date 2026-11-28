@@ -1,0 +1,15 @@
+node_modules/
+.env
+.env.*
+!.env.example
+dist/
+build/
+.next/
+coverage/
+.DS_Store
+*.log
+*.sqlite
+*.db
+.turbo/
+.vercel/
+.cache/

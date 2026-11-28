@@ -1,0 +1,8 @@
+{
+  "runtime": "typescript",
+  "platformVersion": 31,
+  "entry": "client/dist/index.html",
+  "name": "Number Game 0-9 Unified",
+  "slug": "number-game-0-9-unified",
+  "managedCronJobs": []
+}
