@@ -2,7 +2,8 @@ import type { Actions } from "../../server/src/actions";
 type ActionName = keyof typeof Actions;
 type RequestOf<K extends ActionName> = (typeof Actions)[K] extends { request: { _output: infer T } } ? T : never;
 type ResponseOf<K extends ActionName> = (typeof Actions)[K] extends { response: { _output: infer T } } ? T : never;
-const API_URL = String((import.meta as any).env?.VITE_API_URL ?? "").replace(/\\/$/, "");
+let API_URL = String((import.meta as any).env?.VITE_API_URL ?? "");
+while (API_URL.endsWith("/")) API_URL = API_URL.slice(0, -1);
 async function callAction<K extends ActionName>(action: K, args: RequestOf<K>): Promise<ResponseOf<K>> {
   const response = await fetch(`${API_URL}/api/actions/${String(action)}`, {
     method: "POST", headers: { "content-type": "application/json" }, credentials: "include", body: JSON.stringify(args),
