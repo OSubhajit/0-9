@@ -1320,7 +1320,14 @@ export const Actions = {
           ),
         );
       const declaredDrawAts = [
-        ...new Set(declaredRows.map((r) => drawAtOf(r))),
+        ...new Set(
+          // Map back to the SLOT's draw time (startsAt + 27 min), not the
+          // round's own drawAtOf: one live slot's round is a repurposed
+          // legacy 23-second round whose drawAtOf is 16:03:23 instead of
+          // 16:30:00, which added a 26th phantom entry that matches no
+          // slot. The slot time is what the schedule grid matches on.
+          declaredRows.map((r) => r.startsAt + BETTING_MS + BET_LOCK_MS),
+        ),
       ].sort((a, b) => a - b);
 
       const games = [];
