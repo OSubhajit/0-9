@@ -11,9 +11,11 @@
 // asks for the admin password, and the server checks it against the
 // grant before this shell is handed an admin session token). Any other
 // number goes straight to the player dashboard with no choice shown.
-// Reloading the page drops the token and returns to the Player side,
-// so the admin console can never be reopened without repeating the
-// OTP and password steps.
+// Reloading the page drops the ADMIN token and returns to the Player
+// side, so the admin console can never be reopened without repeating
+// the OTP and password steps. (The PLAYER token is different — it is
+// stored in localStorage by the player site and restored on reload,
+// see player.tsx, so a signed-in player stays signed in.)
 //
 // Both sides call the same server actions against the same shared
 // database, so what happens on one side is exactly what the other side

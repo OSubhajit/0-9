@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { applyBalances, applyDepositBalance } from "./balances";
 import { QrPanel } from "./qr";
 import { EndingWorldBanner, PokerTableIntro } from "./endingworld";
 
@@ -12,6 +13,28 @@ type Wallet = ApiResponse<typeof api, "getWallet">;
 type SessionUser = NonNullable<ApiResponse<typeof api, "getSession">["user"]>;
 
 const TOKEN_KEY = "ng-unified-token";
+// Last live-draws snapshot, for a fast first paint: the board renders
+// from this the moment the page opens (stale-while-revalidate) instead
+// of sitting on "Loading live draws…" while the first getState returns.
+// Only snapshots younger than 60 seconds are used — a draw slot lasts
+// 30 minutes, so a snapshot that old is at most one poll behind, and
+// the live poll replaces it within about a second anyway.
+const STATE_CACHE_KEY = "ng-last-state";
+const STATE_CACHE_MAX_AGE_MS = 60_000;
+function readCachedState(): { data: State; at: number } | null {
+  try {
+    const raw = localStorage.getItem(STATE_CACHE_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as { data?: unknown; at?: unknown };
+    if (!parsed || typeof parsed !== "object") return null;
+    if (typeof parsed.at !== "number" || Date.now() - parsed.at > STATE_CACHE_MAX_AGE_MS) return null;
+    const d = parsed.data as { games?: unknown } | null;
+    if (!d || !Array.isArray(d.games) || d.games.length !== 3) return null;
+    return { data: parsed.data as State, at: parsed.at };
+  } catch {
+    return null;
+  }
+}
 // Device-level "this browser has signed up before" flag. It only chooses
 // which popup (signup vs login) is shown first — it is NOT a login: every
 // visit still requires the login/signup popup after the Terms popup.
@@ -22,6 +45,16 @@ const GAME_NAMES: Record<string, string> = {
   chetak: "7 CHETAK",
   super: "7 SUPER",
 };
+// Static game meta for the board's first paint: before the first
+// getState returns, the board renders these three rows with zero counts
+// instead of an empty "Loading live draws…" — the rows are there from
+// the first frame and fill in with live counts the moment data lands.
+// Betting stays closed until live data arrives (round is null).
+const GAME_META: { game: "sangam" | "chetak" | "super"; name: string; sub: string }[] = [
+  { game: "sangam", name: "7 SANGAM", sub: "GOLDEN STAR" },
+  { game: "chetak", name: "7 CHETAK", sub: "ROYAL RIDER" },
+  { game: "super", name: "7 SUPER", sub: "MEGA JACKPOT" },
+];
 
 // Backward compatibility with the older single-round backend: that
 // server's getState has no `games` array — it returns one `round` with
@@ -105,9 +138,15 @@ export function PlayerApp(props: {
   // Entry flow: Terms popup first, on every visit. Nothing of the game or
   // dashboard renders until the terms are accepted.
   const [termsAccepted, setTermsAccepted] = useState(false);
-  // No auto-login: any token left over from a previous visit is dropped on
-  // load, so the signup/login popup appears on every visit.
-  const [token, setToken] = useState("");
+  // The player session survives a reload: the server issues 30-day
+  // sessions, and the token is stored in localStorage on login and
+  // restored here on load, then revalidated by the getSession query
+  // below. (The ADMIN token is different — it lives only in memory in
+  // App.tsx and is deliberately dropped on reload, so the admin console
+  // can never be reopened without repeating the OTP + password steps.)
+  const [token, setToken] = useState(
+    () => localStorage.getItem(TOKEN_KEY) ?? "",
+  );
   const [loginUser, setLoginUser] = useState<SessionUser | null>(null);
   const [hasVisited] = useState(
     () => localStorage.getItem(VISITED_KEY) === "1",
@@ -137,10 +176,6 @@ export function PlayerApp(props: {
     setAuthOpen(true);
   };
 
-  useEffect(() => {
-    localStorage.removeItem(TOKEN_KEY);
-  }, []);
-
   const session = useQuery({
     queryKey: ["session", token],
     queryFn: () => api.getSession({ token }),
@@ -148,28 +183,66 @@ export function PlayerApp(props: {
   });
   const user = session.data?.user ?? loginUser;
 
+  // If the restored token no longer validates (expired after 30 days,
+  // or logged out from another tab), the server returns a null user:
+  // drop the dead token so the login popup appears instead of a
+  // half-logged-in shell. Only act once the session query has actually
+  // answered — while it is still loading, `user` falls back to
+  // `loginUser` and nothing is cleared.
+  useEffect(() => {
+    if (token && session.isSuccess && !session.data?.user) {
+      localStorage.removeItem(TOKEN_KEY);
+      setToken("");
+      setLoginUser(null);
+    }
+  }, [token, session.isSuccess, session.data]);
+
   // Open the login/signup popup once, after Terms are accepted, unless
   // the guest already closed it. (Placed after `user` is declared.)
+  // While a restored token is still being validated, wait — do not
+  // flash the login popup at a player whose session is about to
+  // restore itself.
   useEffect(() => {
-    if (termsAccepted && !user && !authDismissed) {
+    if (termsAccepted && !user && !authDismissed && !(token && session.isPending)) {
       setAuthMode(hasVisited ? "login" : "signup");
       setAuthOpen(true);
     }
-  }, [termsAccepted, user, authDismissed, hasVisited]);
+  }, [termsAccepted, user, authDismissed, hasVisited, token, session.isPending]);
 
   // The board is visible to guests too, so getState polls with an empty
   // token until someone logs in (myEntries/balances are empty then).
+  // First paint comes from the last snapshot cached in localStorage
+  // (younger than 60s only), so the board shows live rows immediately
+  // even on a slow first fetch; the 1s poll replaces it with fresh
+  // server data right away.
   const state = useQuery({
     queryKey: ["state", token],
     queryFn: () => api.getState({ token }),
     refetchInterval: 1000,
+    initialData: () => readCachedState()?.data,
+    initialDataUpdatedAt: () => readCachedState()?.at ?? 0,
   });
+  // Keep the snapshot fresh for the next visit / reload.
+  useEffect(() => {
+    if (!state.data) return;
+    try {
+      localStorage.setItem(
+        STATE_CACHE_KEY,
+        JSON.stringify({ at: Date.now(), data: state.data }),
+      );
+    } catch {
+      // Storage full or unavailable — the board just loads live instead.
+    }
+  }, [state.data]);
 
-  // Wallet data also feeds the dashboard stats (lifetime totals).
+  // Wallet data also feeds the dashboard stats (lifetime totals). It
+  // polls every 5s as a self-heal, so a balance can never stay stale
+  // for long even if a mutation's cache update is missed.
   const wallet = useQuery({
     queryKey: ["wallet", token],
     queryFn: () => api.getWallet({ token }),
     enabled: !!user && token.length > 0,
+    refetchInterval: 5000,
   });
 
   // Notifications feed the unread badge on the Notifications tab.
@@ -1910,9 +1983,13 @@ function DigitGrid(props: {
   const bet = useMutation({
     mutationFn: async (digit: number) =>
       await api.placeBet({ token: props.token, game: props.game, digit }),
-    onSuccess: (_res, digit) => {
+    onSuccess: (res, digit) => {
       setError("");
       setNotice(`Entry bought on digit ${digit} in ${props.gameName} for ${inr(BET)}.`);
+      // The stake comes off the Deposit Amount at once — write the
+      // server-returned balances into the cache immediately so the
+      // Deposit card drops by ₹10 the moment the entry is bought.
+      applyBalances(queryClient, props.token, res);
       queryClient.invalidateQueries({ queryKey: ["state"] });
       queryClient.invalidateQueries({ queryKey: ["wallet"] });
     },
@@ -2027,6 +2104,9 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
     onSuccess: (res) => {
       setPayRef(res.ref);
       setPayStage("done");
+      // Write the new balances into the cache at once — the Deposit
+      // card must show the credit now, not after the next poll.
+      applyBalances(queryClient, token, res);
       queryClient.invalidateQueries({ queryKey: ["wallet"] });
       queryClient.invalidateQueries({ queryKey: ["state"] });
       queryClient.invalidateQueries({ queryKey: ["session"] });
@@ -2051,6 +2131,9 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       );
       setWdError("");
       setWdAmount("");
+      // The claim debits the Winning Amount at once — write the new
+      // balances into the cache immediately.
+      applyBalances(queryClient, token, res);
       queryClient.invalidateQueries({ queryKey: ["wallet"] });
       queryClient.invalidateQueries({ queryKey: ["state"] });
       queryClient.invalidateQueries({ queryKey: ["session"] });
@@ -2426,6 +2509,9 @@ function PlayerQrSection({ token }: { token: string }) {
       receiveHint="Show this code to another player."
       sendFn={async (args) => {
         const res = await api.qrSend({ token, ...args });
+        // The send debits the sender's Deposit Amount at once — write
+        // it into the cache immediately so the Deposit card drops now.
+        applyDepositBalance(queryClient, token, res.senderDepositBalance);
         return {
           recipientName: res.recipientName,
           recipientPhone: res.recipientPhone,
@@ -2719,7 +2805,19 @@ function BettingBoard(props: {
   onNeedLogin: () => void;
   onReplayResult: () => void;
 }) {
-  const games = props.data?.games ?? [];
+  // The three rows render from the first frame: live games when the
+  // data has arrived, static placeholder rows (zero counts, betting
+  // closed) while the first getState is still in flight — never an
+  // empty "Loading live draws…" board.
+  const live = props.data !== undefined;
+  const games = props.data
+    ? props.data.games
+    : GAME_META.map((m) => ({
+        ...m,
+        round: null,
+        myEntries: [] as { digit: number; entries: number; stake: number }[],
+        lastResult: null,
+      }));
   return (
     <section
       aria-label="Betting board"
@@ -2739,12 +2837,7 @@ function BettingBoard(props: {
         <span className="text-center">Amt.</span>
         <span>Last result</span>
       </div>
-      {games.length === 0 ? (
-        <p className="px-2 py-4 text-center text-sm text-white/80">
-          Loading live draws…
-        </p>
-      ) : (
-        games.map((g) => {
+      {games.map((g) => {
           const myQty = g.myEntries.reduce((a, m) => a + m.entries, 0);
           const myAmt = g.myEntries.reduce((a, m) => a + m.stake, 0);
           return (
@@ -2776,7 +2869,7 @@ function BettingBoard(props: {
                 counts={g.round?.counts ?? new Array(10).fill(0)}
                 stakes={g.round?.stakes ?? new Array(10).fill(0)}
                 myEntries={g.myEntries}
-                bettingOpen={props.phase === "betting"}
+                bettingOpen={live && props.phase === "betting"}
                 balance={props.balance}
                 onNeedLogin={props.onNeedLogin}
               />
@@ -2801,7 +2894,11 @@ function BettingBoard(props: {
               </div>
             </div>
           );
-        })
+        })}
+      {!live && (
+        <p className="px-2 pt-2 text-center text-xs text-white/70">
+          Connecting to live draws…
+        </p>
       )}
       <p className="mt-2 px-1 text-[11px] text-white/70">
         Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Betting locks 2
@@ -2985,6 +3082,9 @@ function PayPanel({ token }: { token: string }) {
         `Paid ${inr(Number(amount))} into your Deposit Amount (test) — ref ${res.ref}.`,
       );
       setError("");
+      // Write the new balances into the cache at once — the Deposit
+      // card must show the credit now, not after the next poll.
+      applyBalances(queryClient, token, res);
       queryClient.invalidateQueries({ queryKey: ["wallet"] });
       queryClient.invalidateQueries({ queryKey: ["state"] });
       queryClient.invalidateQueries({ queryKey: ["session"] });
