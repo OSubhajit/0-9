@@ -1,0 +1,16 @@
+name: Build verification
+on:
+  push:
+    branches: [deployment/postgres-migration]
+  pull_request:
+    branches: [main]
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install
+      - run: bun run build
