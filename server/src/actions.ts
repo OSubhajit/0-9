@@ -57,7 +57,7 @@ z,
 type ActionsModule,
 type SpaceDb,
 } from "./compat";
-import { and, asc, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
 
 import * as schema from "./schema";
 
@@ -1301,39 +1301,26 @@ export const Actions = {
       const todayParts = istParts(now);
       const todayDayStartUtc =
         Date.UTC(todayParts.y, todayParts.m, todayParts.d) - IST_OFFSET_MS;
+      const slotStarts = new Set<number>();
+      for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+        slotStarts.add(todayDayStartUtc + (min - 27) * 60_000);
+      }
+      // Query by exact slot startsAt, NOT by a time range + limit: the
+      // live DB still holds ~1,500 legacy 23-second rounds inside today's
+      // range, so a range query with limit(100) returns only legacy rows
+      // (arbitrary order) and the filter then drops them all — live
+      // returned 0 declared draws. inArray matches at most 75 rows.
       const declaredRows = await db
         .select()
         .from(schema.rounds)
         .where(
           and(
             eq(schema.rounds.status, "settled"),
-            gte(
-              schema.rounds.startsAt,
-              todayDayStartUtc + (DRAW_START_MIN - 27) * 60_000,
-            ),
-            lte(
-              schema.rounds.startsAt,
-              todayDayStartUtc + (DRAW_END_MIN - 27) * 60_000,
-            ),
+            inArray(schema.rounds.startsAt, [...slotStarts]),
           ),
-        )
-        .limit(100);
-      // Only real 30-minute slots count: legacy 23-second rounds (pre-
-      // migration) also have startsAt inside today's range, each with its
-      // own arbitrary draw time — including them would pollute the list
-      // (live returned 100 entries instead of 25) and could mark a slot
-      // DECLARED from a legacy round's coincidental time. A slot counts
-      // only when a settled round exists at that slot's exact startsAt.
-      const slotStarts = new Set<number>();
-      for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
-        slotStarts.add(todayDayStartUtc + (min - 27) * 60_000);
-      }
+        );
       const declaredDrawAts = [
-        ...new Set(
-          declaredRows
-            .filter((r) => slotStarts.has(r.startsAt))
-            .map((r) => drawAtOf(r)),
-        ),
+        ...new Set(declaredRows.map((r) => drawAtOf(r))),
       ].sort((a, b) => a - b);
 
       const games = [];
