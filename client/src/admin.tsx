@@ -2,8 +2,6 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 
-const FIELDS = actionFields<typeof Actions>();
-
 type AdminState = ApiResponse<typeof api, "getAdminState">;
 type HistoryRow = AdminState["history"][number];
 
