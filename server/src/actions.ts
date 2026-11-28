@@ -1318,8 +1318,22 @@ export const Actions = {
           ),
         )
         .limit(100);
+      // Only real 30-minute slots count: legacy 23-second rounds (pre-
+      // migration) also have startsAt inside today's range, each with its
+      // own arbitrary draw time — including them would pollute the list
+      // (live returned 100 entries instead of 25) and could mark a slot
+      // DECLARED from a legacy round's coincidental time. A slot counts
+      // only when a settled round exists at that slot's exact startsAt.
+      const slotStarts = new Set<number>();
+      for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+        slotStarts.add(todayDayStartUtc + (min - 27) * 60_000);
+      }
       const declaredDrawAts = [
-        ...new Set(declaredRows.map((r) => drawAtOf(r))),
+        ...new Set(
+          declaredRows
+            .filter((r) => slotStarts.has(r.startsAt))
+            .map((r) => drawAtOf(r)),
+        ),
       ].sort((a, b) => a - b);
 
       const games = [];
