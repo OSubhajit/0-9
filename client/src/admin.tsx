@@ -1,9 +1,6 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
 import { api, type ApiResponse } from "./api";
-import type { Actions } from "../../server/src/actions";
 
 const FIELDS = actionFields<typeof Actions>();
 
@@ -53,7 +50,7 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+      <div aria-hidden="true" className="safe-area-top-scrim" />
       <main className="mx-auto w-full max-w-5xl px-4 pb-10">
         <div className="flex items-center justify-between gap-3 pt-4">
           <p className="text-xs font-semibold tracking-widest text-[var(--accent)] uppercase">
@@ -520,7 +517,7 @@ function UsersSection(props: { token: string; data: AdminState }) {
             </label>
             <input
               id="bulk-claim-limit"
-              {...FIELDS.setClaimLimit.limit}
+              name="limit"
               type="number"
               inputMode="numeric"
               value={bulkLimit}
@@ -969,7 +966,7 @@ function ClaimLimitPanel(props: {
           </label>
           <input
             id="detail-claim-limit"
-            {...FIELDS.setClaimLimit.limit}
+            name="limit"
             type="number"
             inputMode="numeric"
             value={limitInput}
@@ -1103,7 +1100,7 @@ function BroadcastPanel(props: { token: string; data: AdminState }) {
         </label>
         <textarea
           id="broadcast-message"
-          {...FIELDS.sendBroadcast.message}
+          name="message"
           value={message}
           onChange={(e) => setMessage(e.target.value)}
           rows={3}
