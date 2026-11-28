@@ -1,11 +1,6 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
-import { SafeAreaTopScrim } from "@hatch/space-sdk/client";
-import { actionFields } from "@hatch/space-sdk/fields" with { type: "macro" };
-import type { Actions } from "../../server/src/actions";
 import { api, type ApiResponse } from "./api";
-
-const FIELDS = actionFields<typeof Actions>();
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -169,7 +164,7 @@ export function PlayerApp(props: {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <SafeAreaTopScrim backgroundColor="var(--bg)" />
+
       <main className="mx-auto w-full max-w-2xl px-4 pb-10">
         {/* Test mode banner — this build never touches real money. */}
         <div className="mt-3 border border-[var(--accent)] bg-[var(--surface)] px-3 py-2">
@@ -750,7 +745,7 @@ function AdminPasswordStep(props: {
         </label>
         <input
           id="ap-password"
-          {...FIELDS.adminPasswordLogin.password}
+          name="password"
           type="password"
           autoComplete="off"
           placeholder="Admin password"
@@ -864,7 +859,7 @@ function SignupForm(props: {
           </label>
           <input
             id="su-phone"
-            {...FIELDS.requestOtp.phone}
+            name="phone"
             inputMode="numeric"
             autoComplete="tel"
             placeholder="98765 43210"
@@ -877,7 +872,7 @@ function SignupForm(props: {
           </label>
           <input
             id="su-name"
-            {...FIELDS.verifyOtp.name}
+            name="name"
             autoComplete="name"
             placeholder="e.g. Rahul Sharma"
             value={name}
@@ -889,7 +884,7 @@ function SignupForm(props: {
           </label>
           <input
             id="su-upi"
-            {...FIELDS.verifyOtp.upiId}
+            name="upiId"
             autoComplete="off"
             placeholder="name@okhdfcbank"
             value={upiId}
@@ -901,7 +896,7 @@ function SignupForm(props: {
           </label>
           <input
             id="su-password"
-            {...FIELDS.verifyOtp.password}
+            name="password"
             type="password"
             autoComplete="new-password"
             placeholder="At least 4 characters"
@@ -937,7 +932,7 @@ function SignupForm(props: {
           </label>
           <input
             id="su-otp"
-            {...FIELDS.verifyOtp.code}
+            name="code"
             inputMode="numeric"
             autoComplete="one-time-code"
             placeholder="6-digit code"
@@ -1078,7 +1073,7 @@ function LoginForm(props: {
           </label>
           <input
             id="li-phone"
-            {...FIELDS.requestOtp.phone}
+            name="phone"
             inputMode="numeric"
             autoComplete="tel"
             placeholder="98765 43210"
@@ -1116,7 +1111,7 @@ function LoginForm(props: {
           </label>
           <input
             id="li-otp"
-            {...FIELDS.verifyOtp.code}
+            name="code"
             inputMode="numeric"
             autoComplete="one-time-code"
             placeholder="6-digit code"
@@ -1166,7 +1161,7 @@ function LoginForm(props: {
           </label>
           <input
             id="lp-phone"
-            {...FIELDS.loginWithPassword.phone}
+            name="phone"
             inputMode="numeric"
             autoComplete="tel"
             placeholder="98765 43210"
@@ -1179,7 +1174,7 @@ function LoginForm(props: {
           </label>
           <input
             id="lp-password"
-            {...FIELDS.loginWithPassword.password}
+            name="password"
             type="password"
             autoComplete="current-password"
             placeholder="Your password"
@@ -1282,7 +1277,7 @@ function ResetPasswordFlow(props: {
           </label>
           <input
             id="rp-phone"
-            {...FIELDS.resetPassword.phone}
+            name="phone"
             inputMode="numeric"
             autoComplete="tel"
             placeholder="98765 43210"
@@ -1324,7 +1319,7 @@ function ResetPasswordFlow(props: {
           </label>
           <input
             id="rp-otp"
-            {...FIELDS.resetPassword.code}
+            name="code"
             inputMode="numeric"
             autoComplete="one-time-code"
             placeholder="6-digit code"
@@ -1337,7 +1332,7 @@ function ResetPasswordFlow(props: {
           </label>
           <input
             id="rp-new-password"
-            {...FIELDS.resetPassword.newPassword}
+            name="newPassword"
             type="password"
             autoComplete="new-password"
             placeholder="At least 4 characters"
@@ -2002,7 +1997,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       <div className="mt-2 flex gap-2">
         <input
           aria-label="Top-up amount in rupees"
-          {...FIELDS.topUp.amount}
+          name="amount"
           inputMode="numeric"
           value={topAmount}
           onChange={(e) => setTopAmount(e.target.value)}
@@ -2157,7 +2152,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         <div className="mt-2 flex gap-2">
           <input
             aria-label="Claim amount in rupees"
-            {...FIELDS.requestWithdrawal.amount}
+            name="amount"
             inputMode="numeric"
             placeholder="Amount ₹"
             value={wdAmount}
@@ -2166,7 +2161,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
           />
           <input
             aria-label="UPI ID for withdrawal"
-            {...FIELDS.requestWithdrawal.upiId}
+            name="upiId"
             placeholder="name@okhdfcbank"
             value={wdUpi}
             onChange={(e) => setWdUpi(e.target.value)}
@@ -2455,7 +2450,7 @@ function ProfilePanel(props: {
         </label>
         <input
           id="profile-name"
-          {...FIELDS.updateProfile.name}
+          name="name"
           autoComplete="name"
           value={name}
           onChange={(e) => setName(e.target.value)}
@@ -2467,7 +2462,7 @@ function ProfilePanel(props: {
         </label>
         <input
           id="profile-upi"
-          {...FIELDS.updateProfile.upiId}
+          name="upiId"
           autoComplete="off"
           value={upiId}
           onChange={(e) => setUpiId(e.target.value)}
