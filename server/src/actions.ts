@@ -190,9 +190,15 @@ async function getOrCreateRound(
       resultEndsAt: cycleStart + CYCLE_MS,
       status: "open",
     })
+    .onConflictDoNothing({ target: schema.rounds.startsAt })
     .returning();
   const round = inserted[0];
-  if (!round) throw new Error("Could not create round");
+  if (!round) {
+    const raced = await db.select().from(schema.rounds)
+      .where(eq(schema.rounds.startsAt, cycleStart)).limit(1);
+    if (raced[0]) return raced[0];
+    throw new Error("Could not create round");
+  }
 
   const plan = crowdPlan(cycleStart);
   if (plan.length > 0) {
