@@ -5,6 +5,24 @@
     <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
     <meta name="theme-color" content="#09090b" />
     <title>Number Game 0–9</title>
+    <!-- Display fonts, loaded NON-blocking: media="print" + onload swaps
+         to all once fetched, so a slow fonts.googleapis.com can never
+         stall the first paint (the board must appear at once). The
+         font stacks fall back to the system fonts until they arrive. -->
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Titan+One&family=Stardos+Stencil:wght@400;700&display=swap"
+      media="print"
+      onload="this.media='all'"
+    />
+    <noscript>
+      <link
+        rel="stylesheet"
+        href="https://fonts.googleapis.com/css2?family=Titan+One&family=Stardos+Stencil:wght@400;700&display=swap"
+      />
+    </noscript>
   </head>
   <body>
     <div id="root" data-generated-space-root></div>
