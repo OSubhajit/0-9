@@ -1,6 +1,7 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { QrPanel } from "./qr";
 
 type AdminState = ApiResponse<typeof api, "getAdminState">;
 const GAME_NAMES: Record<string, string> = {
@@ -315,6 +316,8 @@ function Console(props: { token: string; data: AdminState }) {
 
       <UsersSection token={props.token} data={data} />
 
+      <AdminQrSection token={props.token} />
+
       <BroadcastPanel token={props.token} data={data} />
 
       {/* Withdrawals */}
@@ -423,6 +426,11 @@ function UsersSection(props: { token: string; data: AdminState }) {
   const [bulkLimit, setBulkLimit] = useState("10");
   const [bulkError, setBulkError] = useState("");
   const [bulkDone, setBulkDone] = useState("");
+  const [bulkAdjustMode, setBulkAdjustMode] = useState<"add" | "set">("add");
+  const [bulkAdjustAmount, setBulkAdjustAmount] = useState("500");
+  const [bulkAdjustNote, setBulkAdjustNote] = useState("");
+  const [bulkAdjustError, setBulkAdjustError] = useState("");
+  const [bulkAdjustDone, setBulkAdjustDone] = useState("");
 
   const q = query.trim().toLowerCase();
   const filtered = q
@@ -454,6 +462,35 @@ function UsersSection(props: { token: string; data: AdminState }) {
     });
     setBulkDone("");
   };
+
+  const adjustBulk = useMutation({
+    mutationFn: async () =>
+      await api.adjustBalance({
+        token: props.token,
+        userIds: checkedIds,
+        mode: bulkAdjustMode,
+        amount: Number(bulkAdjustAmount),
+        note: bulkAdjustNote.trim(),
+      }),
+    onSuccess: (res) => {
+      setBulkAdjustDone(
+        bulkAdjustMode === "add"
+          ? `Added ₹${res.amount} to the Deposit Amount of ${res.updated} selected user${res.updated === 1 ? "" : "s"}. Each edit is in the adjustment history below.`
+          : `Set the Deposit Amount to ₹${res.amount} for ${res.updated} selected user${res.updated === 1 ? "" : "s"}. Each edit is in the adjustment history below.`,
+      );
+      setBulkAdjustError("");
+      setCheckedIds([]);
+      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    },
+    onError: (e) => {
+      setBulkAdjustError(
+        e instanceof Error
+          ? e.message
+          : "The balance adjustment could not be saved.",
+      );
+      setBulkAdjustDone("");
+    },
+  });
 
   const setLimit = useMutation({
     mutationFn: async () =>
@@ -605,6 +642,157 @@ function UsersSection(props: { token: string; data: AdminState }) {
           <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
             {bulkError}
           </p>
+        )}
+      </div>
+
+      {/* Bulk Deposit Amount adjustment for the ticked users */}
+      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
+        <p className="text-sm font-bold">
+          Deposit Amount — add / set for{" "}
+          {checkedIds.length === 0
+            ? "ticked users in the table"
+            : `${checkedIds.length} selected user${checkedIds.length === 1 ? "" : "s"}`}
+        </p>
+        <p className="mt-1 text-xs text-[var(--dim)]">
+          Only the Deposit Amount can be changed here — Winning Amount is
+          never edited directly (wins only come from game payouts). Every
+          edit is recorded in the adjustment history below and in each
+          player&apos;s wallet statement, and the player is notified.
+        </p>
+        <form
+          className="mt-2 flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (checkedIds.length === 0) {
+              setBulkAdjustError(
+                "Tick at least one user in the table first, then adjust their Deposit Amount.",
+              );
+              setBulkAdjustDone("");
+              return;
+            }
+            const n = Number(bulkAdjustAmount);
+            if (
+              !Number.isInteger(n) ||
+              n < (bulkAdjustMode === "add" ? 1 : 0) ||
+              n > 50000
+            ) {
+              setBulkAdjustError(
+                bulkAdjustMode === "add"
+                  ? "Enter a whole-number amount between ₹1 and ₹50,000 to add."
+                  : "Enter a whole-number amount between ₹0 and ₹50,000 to set.",
+              );
+              setBulkAdjustDone("");
+              return;
+            }
+            adjustBulk.mutate();
+          }}
+        >
+          <div>
+            <label
+              htmlFor="bulk-adjust-mode"
+              className="block text-xs text-[var(--dim)]"
+            >
+              Action
+            </label>
+            <select
+              id="bulk-adjust-mode"
+              value={bulkAdjustMode}
+              onChange={(e) =>
+                setBulkAdjustMode(e.target.value as "add" | "set")
+              }
+              className="mt-1 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+            >
+              <option value="add">Add ₹ to Deposit</option>
+              <option value="set">Set Deposit to ₹</option>
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="bulk-adjust-amount"
+              className="block text-xs text-[var(--dim)]"
+            >
+              Amount ₹ (max ₹50,000)
+            </label>
+            <input
+              id="bulk-adjust-amount"
+              name="amount"
+              type="number"
+              inputMode="numeric"
+              value={bulkAdjustAmount}
+              onChange={(e) => setBulkAdjustAmount(e.target.value)}
+              className="mono mt-1 w-32 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+            />
+          </div>
+          <div className="min-w-48 flex-1">
+            <label
+              htmlFor="bulk-adjust-note"
+              className="block text-xs text-[var(--dim)]"
+            >
+              Note (optional, shown to the player)
+            </label>
+            <input
+              id="bulk-adjust-note"
+              name="note"
+              value={bulkAdjustNote}
+              onChange={(e) => setBulkAdjustNote(e.target.value)}
+              placeholder="e.g. Test credit"
+              className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={adjustBulk.isPending || checkedIds.length === 0}
+            className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
+          >
+            {adjustBulk.isPending
+              ? "Saving…"
+              : bulkAdjustMode === "add"
+                ? `Add to ${checkedIds.length} selected`
+                : `Set for ${checkedIds.length} selected`}
+          </button>
+        </form>
+        {bulkAdjustDone && (
+          <p role="status" className="mt-2 text-sm text-[var(--win)]">
+            {bulkAdjustDone}
+          </p>
+        )}
+        {bulkAdjustError && (
+          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+            {bulkAdjustError}
+          </p>
+        )}
+      </div>
+
+      {/* Adjustment audit history */}
+      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
+        <p className="text-sm font-bold">
+          Balance adjustment history — latest {data.balanceAdjustments.length}
+        </p>
+        {data.balanceAdjustments.length === 0 ? (
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            No admin balance adjustments yet. Adds and sets made here, in a
+            user profile, or by an admin QR send will appear here with the
+            previous and new Deposit Amount.
+          </p>
+        ) : (
+          <ul className="mono mt-2 divide-y divide-[var(--border)] text-sm">
+            {data.balanceAdjustments.map((a) => (
+              <li
+                key={a.id}
+                className="flex flex-wrap justify-between gap-2 py-1.5"
+              >
+                <span>
+                  {a.mode === "add" ? "Added" : "Set"} ₹{a.amount} ·{" "}
+                  {a.name || a.phone} ({a.phone})
+                  {a.note ? ` · “${a.note}”` : ""}
+                </span>
+                <span className="text-right">
+                  Deposit ₹{a.previousDeposit} → ₹{a.newDeposit} ·{" "}
+                  {fmtDateTime(a.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
 
@@ -831,6 +1019,15 @@ function UserDetail(props: {
               claimLimitUpdatedAt={detail.data.user.claimLimitUpdatedAt}
               history={detail.data.claimLimitHistory}
               recentClaims={detail.data.recentClaims}
+            />
+
+            <BalanceAdjustPanel
+              key={`bal-${detail.data.user.id}`}
+              token={props.token}
+              userId={detail.data.user.id}
+              userName={detail.data.user.name || detail.data.user.phone}
+              depositBalance={detail.data.user.depositBalance}
+              history={detail.data.balanceAdjustHistory}
             />
 
             <h4 className="font-display mt-5 font-bold">Recent bets</h4>
@@ -1081,12 +1278,229 @@ function ClaimLimitPanel(props: {
   );
 }
 
+// Per-user Deposit Amount add/set (admin only). Winning Amount is
+// never editable here — it only ever grows from game payouts.
+function BalanceAdjustPanel(props: {
+  token: string;
+  userId: number;
+  userName: string;
+  depositBalance: number;
+  history: ClaimDetail["balanceAdjustHistory"];
+}) {
+  const queryClient = useQueryClient();
+  const [mode, setMode] = useState<"add" | "set">("add");
+  const [amountInput, setAmountInput] = useState("500");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+
+  const save = useMutation({
+    mutationFn: async () =>
+      await api.adjustBalance({
+        token: props.token,
+        userIds: [props.userId],
+        mode,
+        amount: Number(amountInput),
+        note: note.trim(),
+      }),
+    onSuccess: (res) => {
+      const a = res.adjustments[0];
+      setDone(
+        a
+          ? mode === "add"
+            ? `Added ₹${res.amount} to ${props.userName}'s Deposit Amount — now ₹${a.newDeposit} (was ₹${a.previousDeposit}).`
+            : `Set ${props.userName}'s Deposit Amount to ₹${a.newDeposit} (was ₹${a.previousDeposit}).`
+          : "Saved.",
+      );
+      setError("");
+      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+      queryClient.invalidateQueries({ queryKey: ["user-detail"] });
+    },
+    onError: (e) => {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "The balance adjustment could not be saved.",
+      );
+      setDone("");
+    },
+  });
+
+  return (
+    <div className="mt-5 border border-[var(--accent)] bg-[var(--surface)] px-3 py-3">
+      <h4 className="font-display font-bold">
+        Deposit Amount — add / set (admin only)
+      </h4>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        Current Deposit Amount:{" "}
+        <span className="mono font-bold">₹{props.depositBalance}</span>.
+        Winning Amount is never edited directly. Every edit is recorded
+        below and in the player&apos;s wallet statement, and the player is
+        notified.
+      </p>
+      <form
+        className="mt-3 flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = Number(amountInput);
+          if (
+            !Number.isInteger(n) ||
+            n < (mode === "add" ? 1 : 0) ||
+            n > 50000
+          ) {
+            setError(
+              mode === "add"
+                ? "Enter a whole-number amount between ₹1 and ₹50,000 to add."
+                : "Enter a whole-number amount between ₹0 and ₹50,000 to set.",
+            );
+            setDone("");
+            return;
+          }
+          save.mutate();
+        }}
+      >
+        <div>
+          <label
+            htmlFor="detail-adjust-mode"
+            className="block text-xs text-[var(--dim)]"
+          >
+            Action
+          </label>
+          <select
+            id="detail-adjust-mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as "add" | "set")}
+            className="mt-1 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          >
+            <option value="add">Add ₹ to Deposit</option>
+            <option value="set">Set Deposit to ₹</option>
+          </select>
+        </div>
+        <div>
+          <label
+            htmlFor="detail-adjust-amount"
+            className="block text-xs text-[var(--dim)]"
+          >
+            Amount ₹ (max ₹50,000)
+          </label>
+          <input
+            id="detail-adjust-amount"
+            name="amount"
+            type="number"
+            inputMode="numeric"
+            value={amountInput}
+            onChange={(e) => setAmountInput(e.target.value)}
+            className="mono mt-1 w-32 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+        </div>
+        <div className="min-w-48 flex-1">
+          <label
+            htmlFor="detail-adjust-note"
+            className="block text-xs text-[var(--dim)]"
+          >
+            Note (optional, shown to the player)
+          </label>
+          <input
+            id="detail-adjust-note"
+            name="note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. Test credit"
+            className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={save.isPending}
+          className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
+        >
+          {save.isPending ? "Saving…" : "Save adjustment"}
+        </button>
+      </form>
+      {done && (
+        <p role="status" className="mt-2 text-sm text-[var(--win)]">
+          {done}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      )}
+      {props.history.length > 0 && (
+        <>
+          <h5 className="font-display mt-4 text-sm font-bold">
+            Adjustment history
+          </h5>
+          <ul className="mono mt-1 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
+            {props.history.map((h) => (
+              <li key={h.id} className="flex justify-between gap-2 px-3 py-1.5">
+                <span>
+                  {h.mode === "add" ? "Added" : "Set"} ₹{h.amount} · Deposit
+                  ₹{h.previousDeposit} → ₹{h.newDeposit}
+                  {h.note ? ` · “${h.note}”` : ""}
+                </span>
+                <span className="text-xs text-[var(--dim)]">
+                  {fmtDateTime(h.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function DetailField(props: { label: string; value: string }) {
   return (
     <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
       <dt className="text-xs text-[var(--dim)]">{props.label}</dt>
       <dd className="mt-0.5 font-bold break-all">{props.value}</dd>
     </div>
+  );
+}
+
+// Admin QR (test mode): the admin's own receive QR plus a scanner to
+// send test money to a player. An admin send has no admin wallet to
+// debit — it credits the player's Deposit Amount and is logged as an
+// admin balance adjustment, exactly like an Add from the Users section.
+function AdminQrSection(props: { token: string }) {
+  const queryClient = useQueryClient();
+  const code = useQuery({
+    queryKey: ["admin-pay-code", props.token],
+    queryFn: () => api.getAdminPayCode({ token: props.token }),
+    refetchInterval: 30000,
+  });
+  return (
+    <>
+      <QrPanel
+        heading="QR — admin receive & send (test mode)"
+        payString={code.data?.payString ?? null}
+        identifier={code.data?.identifier ?? ""}
+        receiveHint="This is the admin's receive code. A player who scans it sends test money to the admin's player wallet."
+        sendFromNote=", credited to the player's Deposit Amount (no admin wallet is debited)"
+        sendFn={async (args) => {
+          const res = await api.adminQrSend({ token: props.token, ...args });
+          return {
+            recipientName: res.recipientName,
+            recipientPhone: res.recipientPhone,
+            amount: res.amount,
+            ref: res.ref,
+          };
+        }}
+        onSent={() =>
+          queryClient.invalidateQueries({ queryKey: ["admin-state"] })
+        }
+      />
+      {code.data && !code.data.hasPlayerAccount && (
+        <p className="mt-2 text-sm text-[var(--danger)]">
+          The admin number has no player wallet yet, so this receive code
+          cannot take money until the admin number has opened the Player
+          Side once (that creates its player account).
+        </p>
+      )}
+    </>
   );
 }
 

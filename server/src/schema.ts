@@ -40,7 +40,7 @@ export const sessions = pgTable("sessions", {
 export const walletTxns = pgTable("wallet_txns", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull(),
-  kind: text("kind", { enum: ["topup", "bet", "win", "withdraw"] }).notNull(),
+  kind: text("kind", { enum: ["topup", "bet", "win", "withdraw", "admin_adjust", "qr_send", "qr_receive"] }).notNull(),
   amount: integer("amount").notNull(),
   balanceAfter: integer("balance_after").notNull(),
   depositAfter: integer("deposit_after").notNull().default(0),
@@ -115,6 +115,33 @@ export const withdrawals = pgTable("withdrawals", {
   ref: text("ref").notNull(),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
   paidAt: bigint("paid_at", { mode: "number" }),
+});
+// Admin balance adjustments (test mode): every add/set of a player's
+// Deposit Amount by an admin is one row here, plus one walletTxns row
+// (kind "admin_adjust") per affected user. Winning Amount is never
+// adjusted directly — wins only ever come from game payouts.
+export const balanceAdjustments = pgTable("balance_adjustments", {
+  id: serial("id").primaryKey(),
+  userId: integer("user_id").notNull(),
+  mode: text("mode", { enum: ["add", "set"] }).notNull(),
+  amount: integer("amount").notNull(),
+  previousDeposit: integer("previous_deposit").notNull(),
+  newDeposit: integer("new_deposit").notNull(),
+  note: text("note").notNull().default(""),
+  ref: text("ref").notNull().default(""),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
+});
+// Simulated QR test transfers: one row per send. senderUserId is null
+// when the admin sends (the admin has no wallet to debit — the credit
+// is an admin adjustment, logged in balanceAdjustments too).
+export const qrTransfers = pgTable("qr_transfers", {
+  id: serial("id").primaryKey(),
+  senderUserId: integer("sender_user_id"),
+  recipientUserId: integer("recipient_user_id").notNull(),
+  amount: integer("amount").notNull(),
+  payString: text("pay_string").notNull().default(""),
+  ref: text("ref").notNull().default(""),
+  createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
 export const claimLimitChanges = pgTable("claim_limit_changes", {
   id: serial("id").primaryKey(),

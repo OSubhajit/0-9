@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { QrPanel } from "./qr";
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -1980,6 +1981,9 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
     bet: "Entry",
     win: "Winnings 2× → Winning Amount",
     withdraw: "Claim — winnings (test)",
+    admin_adjust: "Admin balance adjustment",
+    qr_send: "QR test send",
+    qr_receive: "QR test receive",
   };
 
   const claim = data?.claim;
@@ -2264,6 +2268,8 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </ul>
       )}
 
+      <PlayerQrSection token={token} />
+
       {/* Statement */}
       <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
         WALLET STATEMENT
@@ -2306,6 +2312,43 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+// Player-to-player QR transfers (test mode): your own receive QR plus
+// a scanner to send test money to another player. The send debits your
+// Deposit Amount and credits theirs — balances can never be edited
+// from the player side, only moved by QR transfer.
+function PlayerQrSection({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const code = useQuery({
+    queryKey: ["pay-code", token],
+    queryFn: () => api.getMyPayCode({ token }),
+    refetchInterval: 30000,
+  });
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["wallet"] });
+    queryClient.invalidateQueries({ queryKey: ["state"] });
+    queryClient.invalidateQueries({ queryKey: ["session"] });
+    queryClient.invalidateQueries({ queryKey: ["notifications"] });
+  };
+  return (
+    <QrPanel
+      heading="QR — send & receive test money"
+      payString={code.data?.payString ?? null}
+      identifier={code.data?.identifier ?? ""}
+      receiveHint="Show this code to another player."
+      sendFn={async (args) => {
+        const res = await api.qrSend({ token, ...args });
+        return {
+          recipientName: res.recipientName,
+          recipientPhone: res.recipientPhone,
+          amount: res.amount,
+          ref: res.ref,
+        };
+      }}
+      onSent={invalidate}
+    />
   );
 }
 

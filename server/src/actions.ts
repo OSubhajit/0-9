@@ -39,6 +39,17 @@
 //   NEVER receives swap/override data:
 //   players see the swapped round as a plain result. No swap entered →
 //   auto logic applies.
+// - Admin balance edits (test mode): an admin may ADD to, or SET, a
+//   player's Deposit Amount — single player or the same amount added to
+//   ALL players. Every edit is recorded in walletTxns (kind
+//   "admin_adjust") and in the balanceAdjustments audit table, and the
+//   player is notified in-app. Winning Amount is never edited directly.
+// - QR test payments (test mode): every player has a demo QR code that
+//   encodes their test pay string (UPI ID when set, otherwise their
+//   mobile number). Scanning it (camera, with manual entry as fallback)
+//   simulates sending test money to that player's Deposit Amount — no
+//   real money ever moves. The admin console has the same receive QR
+//   and scanner.
 
 import {
 defineAction,
@@ -587,6 +598,46 @@ async function settleWithdrawals(db: Db, now: number) {
 function effectiveClaimLimit(user: { claimLimit: number | null }): number {
   return user.claimLimit ?? DEFAULT_CLAIM_LIMIT;
 }
+
+// --- QR test payments + admin balance adjustments (TEST MODE ONLY) ---
+// A player's test pay string. It encodes only their test payment
+// identifier — their UPI ID when one is set, otherwise their mobile
+// number. It never encodes a password, token or any real payment
+// credential, and it is only ever a pointer to a test wallet.
+export const QR_PAY_PREFIX = "endingworld:test:";
+export function payStringFor(user: { upiId: string; phone: string }): string {
+  const id = user.upiId.trim() || user.phone.trim();
+  return `${QR_PAY_PREFIX}${id}`;
+}
+// Returns the identifier inside a scanned/typed pay string, or null
+// when the string is not an Ending World test pay code.
+export function parsePayString(raw: string): string | null {
+  const s = raw.trim();
+  if (!s.startsWith(QR_PAY_PREFIX)) return null;
+  const id = s.slice(QR_PAY_PREFIX.length).trim();
+  if (!id || /\s/.test(id) || id.length > 100) return null;
+  return id;
+}
+async function userForPayIdentifier(
+  db: Db,
+  identifier: string,
+): Promise<typeof schema.users.$inferSelect | null> {
+  const byUpi = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.upiId, identifier))
+    .limit(1);
+  if (byUpi[0]) return byUpi[0];
+  const byPhone = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.phone, identifier))
+    .limit(1);
+  return byPhone[0] ?? null;
+}
+// Per-adjustment cap, matching the top-up cap: no single admin add/set
+// (and no single QR send) moves more than ₹50,000 of test money.
+const ADJUST_MAX = 50_000;
 
 // Claim window state for a user: how many claims (withdrawal rows) fall in
 // the rolling last 12 hours, the effective limit (admin-set or default),
@@ -2020,6 +2071,21 @@ export const Actions = {
           paidAt: z.number().nullable(),
         }),
       ),
+      balanceAdjustments: z.array(
+        z.object({
+          id: z.number(),
+          userId: z.number(),
+          phone: z.string(),
+          name: z.string(),
+          mode: z.enum(["add", "set"]),
+          amount: z.number(),
+          previousDeposit: z.number(),
+          newDeposit: z.number(),
+          note: z.string(),
+          ref: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -2300,6 +2366,29 @@ export const Actions = {
         .from(schema.users);
       const registeredUsersTotal = userCountAgg[0]?.c ?? allUsers.length;
 
+      // Admin balance-adjustment audit history, newest first.
+      const adjustmentRows = await db
+        .select()
+        .from(schema.balanceAdjustments)
+        .orderBy(desc(schema.balanceAdjustments.id))
+        .limit(25);
+      const balanceAdjustments = adjustmentRows.map((a) => {
+        const u = allUsers.find((x) => x.id === a.userId);
+        return {
+          id: a.id,
+          userId: a.userId,
+          phone: u?.phone ?? "",
+          name: u?.name ?? "",
+          mode: a.mode as "add" | "set",
+          amount: a.amount,
+          previousDeposit: a.previousDeposit,
+          newDeposit: a.newDeposit,
+          note: a.note,
+          ref: a.ref,
+          createdAt: a.createdAt,
+        };
+      });
+
       return {
         serverNow: now,
         phase: sync.phase,
@@ -2356,6 +2445,7 @@ export const Actions = {
           createdAt: b.createdAt,
         })),
         withdrawals: withdrawalRows,
+        balanceAdjustments,
       };
     },
   }),
@@ -2434,6 +2524,18 @@ export const Actions = {
           createdAt: z.number(),
         }),
       ),
+      balanceAdjustHistory: z.array(
+        z.object({
+          id: z.number(),
+          mode: z.enum(["add", "set"]),
+          amount: z.number(),
+          previousDeposit: z.number(),
+          newDeposit: z.number(),
+          note: z.string(),
+          ref: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -2504,6 +2606,12 @@ export const Actions = {
         .where(eq(schema.claimLimitChanges.userId, user.id))
         .orderBy(desc(schema.claimLimitChanges.id))
         .limit(10);
+      const adjustHistory = await db
+        .select()
+        .from(schema.balanceAdjustments)
+        .where(eq(schema.balanceAdjustments.userId, user.id))
+        .orderBy(desc(schema.balanceAdjustments.id))
+        .limit(10);
 
       return {
         user: {
@@ -2563,6 +2671,16 @@ export const Actions = {
           upiId: w.upiId,
           status: w.status,
           createdAt: w.createdAt,
+        })),
+        balanceAdjustHistory: adjustHistory.map((a) => ({
+          id: a.id,
+          mode: a.mode as "add" | "set",
+          amount: a.amount,
+          previousDeposit: a.previousDeposit,
+          newDeposit: a.newDeposit,
+          note: a.note,
+          ref: a.ref,
+          createdAt: a.createdAt,
         })),
       };
     },
@@ -2767,6 +2885,407 @@ export const Actions = {
         .where(eq(schema.rounds.id, round.id));
       ctx.invalidateQueries();
       return { ok: true, roundId: round.id, game: args.game, digit: round.overrideDigit };
+    },
+  }),
+
+  adjustBalance: defineAction({
+    description:
+      "Admin: adds an amount to, or sets, the Deposit Amount of one or more selected players at once (same amount added to ALL selected players in bulk). Only Deposit Amount is adjustable — Winning Amount is never edited directly. Every adjustment is recorded in walletTxns (kind admin_adjust) and in the balanceAdjustments audit table (previous/new Deposit Amount, mode, note, time), and each affected player gets an in-app notification. Per-adjustment cap ₹50,000. Requires an admin session.",
+    request: z.object({
+      token: z.string().min(1),
+      userIds: z
+        .array(z.number().int().positive())
+        .min(1, "Select at least one user"),
+      mode: z.enum(["add", "set"]),
+      amount: z
+        .number()
+        .int()
+        .min(0, "Amount cannot be negative")
+        .max(ADJUST_MAX, "One adjustment can move at most ₹50,000"),
+      note: z.string().trim().max(200).default(""),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      updated: z.number(),
+      mode: z.enum(["add", "set"]),
+      amount: z.number(),
+      adjustments: z.array(
+        z.object({
+          userId: z.number(),
+          phone: z.string(),
+          name: z.string(),
+          previousDeposit: z.number(),
+          newDeposit: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      if (args.mode === "add" && args.amount < 1) {
+        throw new Error("Enter an amount of at least ₹1 to add.");
+      }
+      const now = Date.now();
+      const ref = randomRef("adj");
+      const uniqueIds = [...new Set(args.userIds)];
+      const stmts: any[] = [];
+      const adjustments: {
+        userId: number;
+        phone: string;
+        name: string;
+        previousDeposit: number;
+        newDeposit: number;
+      }[] = [];
+      for (const userId of uniqueIds) {
+        const rows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, userId))
+          .limit(1);
+        const user = rows[0];
+        if (!user) continue;
+        const previousDeposit = user.depositBalance;
+        const newDeposit =
+          args.mode === "add" ? previousDeposit + args.amount : args.amount;
+        const delta = newDeposit - previousDeposit;
+        const newBalance = newDeposit + user.winningBalance;
+        adjustments.push({
+          userId: user.id,
+          phone: user.phone,
+          name: user.name,
+          previousDeposit,
+          newDeposit,
+        });
+        stmts.push(
+          db
+            .update(schema.users)
+            .set({ depositBalance: newDeposit, balance: newBalance })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.walletTxns).values({
+            userId: user.id,
+            kind: "admin_adjust",
+            amount: delta,
+            balanceAfter: newBalance,
+            depositAfter: newDeposit,
+            winningAfter: user.winningBalance,
+            ref,
+            note:
+              args.mode === "add"
+                ? `Admin added ₹${args.amount} to your Deposit Amount (was ₹${previousDeposit}, now ₹${newDeposit}).${args.note ? ` Note: ${args.note}` : ""} (Test mode — simulated test money, no real payment.)`
+                : `Admin set your Deposit Amount to ₹${newDeposit} (was ₹${previousDeposit}).${args.note ? ` Note: ${args.note}` : ""} (Test mode — simulated test money, no real payment.)`,
+            createdAt: now,
+          }),
+          db.insert(schema.balanceAdjustments).values({
+            userId: user.id,
+            mode: args.mode,
+            amount: args.amount,
+            previousDeposit,
+            newDeposit,
+            note: args.note,
+            ref,
+            createdAt: now,
+          }),
+          notifyStmt(
+            db,
+            user.id,
+            "account",
+            args.mode === "add"
+              ? `Admin added ₹${args.amount} to your Deposit Amount`
+              : `Admin set your Deposit Amount to ₹${newDeposit}`,
+            args.mode === "add"
+              ? `Your Deposit Amount went from ₹${previousDeposit} to ₹${newDeposit}. (Test mode — simulated test money.)`
+              : `Your Deposit Amount is now ₹${newDeposit} (was ₹${previousDeposit}). (Test mode — simulated test money.)`,
+            now,
+          ),
+        );
+      }
+      if (adjustments.length === 0) {
+        throw new Error("None of the selected users exist anymore.");
+      }
+      const [first, ...rest] = stmts;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        updated: adjustments.length,
+        mode: args.mode,
+        amount: args.amount,
+        adjustments,
+      };
+    },
+  }),
+
+  getMyPayCode: defineAction({
+    description:
+      "Returns the logged-in player's demo QR pay code: their test pay string (UPI ID when set, otherwise their mobile number, prefixed endingworld:test:) for receiving test money. Test mode only — the string encodes no password, token or real payment credential.",
+    request: z.object({ token: z.string().min(1) }),
+    response: z.object({
+      payString: z.string(),
+      identifier: z.string(),
+      upiId: z.string(),
+      phone: z.string(),
+      name: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await userForToken(db, args.token);
+      if (!user) throw new Error("Log in first to see your QR code.");
+      return {
+        payString: payStringFor(user),
+        identifier: user.upiId.trim() || user.phone,
+        upiId: user.upiId,
+        phone: user.phone,
+        name: user.name,
+      };
+    },
+  }),
+
+  getAdminPayCode: defineAction({
+    description:
+      "Returns the admin's demo QR pay code (the admin phone number, prefixed endingworld:test:), for receiving test money in the admin console, plus whether that number has a player wallet to receive into. Test mode only — no real payment credential is encoded. Requires an admin session.",
+    request: z.object({ token: z.string().min(1) }),
+    response: z.object({
+      payString: z.string(),
+      identifier: z.string(),
+      phone: z.string(),
+      hasPlayerAccount: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const phone = ADMIN_PHONE;
+      if (!phone) {
+        throw new Error("No admin phone is configured on the server.");
+      }
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.phone, phone))
+        .limit(1);
+      return {
+        payString: `${QR_PAY_PREFIX}${phone}`,
+        identifier: phone,
+        phone,
+        hasPlayerAccount: rows.length > 0,
+      };
+    },
+  }),
+
+  qrSend: defineAction({
+    description:
+      "Player: simulates sending test money to another player by their QR pay string (scanned or typed in manually). Debits the sender's Deposit Amount only and credits the recipient's Deposit Amount; both sides get a walletTxns row (qr_send / qr_receive) and the transfer is logged in qrTransfers with a shared ref. No real money moves. Amount ₹1–₹50,000 per send. The sender cannot send to themselves.",
+    request: z.object({
+      token: z.string().min(1),
+      payString: z.string().trim().min(1).max(200),
+      amount: z
+        .number()
+        .int()
+        .min(1, "Enter an amount of at least ₹1")
+        .max(ADJUST_MAX, "One QR send can move at most ₹50,000"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      ref: z.string(),
+      amount: z.number(),
+      recipientName: z.string(),
+      recipientPhone: z.string(),
+      senderDepositBalance: z.number(),
+      recipientDepositBalance: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const sender = await userForToken(db, args.token);
+      if (!sender) throw new Error("Log in first to send test money.");
+      const identifier = parsePayString(args.payString);
+      if (!identifier) {
+        throw new Error(
+          "That QR code is not an Ending World test pay code. Scan a player's Ending World QR code, or type their test pay string (endingworld:test:…).",
+        );
+      }
+      const recipient = await userForPayIdentifier(db, identifier);
+      if (!recipient) {
+        throw new Error(
+          "No player account matches that QR code. Check the code and try again.",
+        );
+      }
+      if (recipient.id === sender.id) {
+        throw new Error("You cannot send test money to yourself.");
+      }
+      if (sender.depositBalance < args.amount) {
+        throw new Error(
+          `Not enough in your Deposit Amount (₹${sender.depositBalance}) to send ₹${args.amount}. QR sends come from your Deposit Amount only — your Winning Amount cannot be sent.`,
+        );
+      }
+      const ref = randomRef("qr");
+      const senderDeposit = sender.depositBalance - args.amount;
+      const senderBalance = senderDeposit + sender.winningBalance;
+      const recipientDeposit = recipient.depositBalance + args.amount;
+      const recipientBalance = recipientDeposit + recipient.winningBalance;
+      const stmts: any[] = [
+        db
+          .update(schema.users)
+          .set({ depositBalance: senderDeposit, balance: senderBalance })
+          .where(eq(schema.users.id, sender.id)),
+        db
+          .update(schema.users)
+          .set({ depositBalance: recipientDeposit, balance: recipientBalance })
+          .where(eq(schema.users.id, recipient.id)),
+        db.insert(schema.walletTxns).values({
+          userId: sender.id,
+          kind: "qr_send",
+          amount: -args.amount,
+          balanceAfter: senderBalance,
+          depositAfter: senderDeposit,
+          winningAfter: sender.winningBalance,
+          ref,
+          note: `QR test send of ₹${args.amount} to ${recipient.name || recipient.phone} (simulated — no real money moved)`,
+          createdAt: now,
+        }),
+        db.insert(schema.walletTxns).values({
+          userId: recipient.id,
+          kind: "qr_receive",
+          amount: args.amount,
+          balanceAfter: recipientBalance,
+          depositAfter: recipientDeposit,
+          winningAfter: recipient.winningBalance,
+          ref,
+          note: `QR test receive of ₹${args.amount} from ${sender.name || sender.phone} (simulated — no real money moved)`,
+          createdAt: now,
+        }),
+        db.insert(schema.qrTransfers).values({
+          senderUserId: sender.id,
+          recipientUserId: recipient.id,
+          amount: args.amount,
+          payString: args.payString.trim(),
+          ref,
+          createdAt: now,
+        }),
+        notifyStmt(
+          db,
+          recipient.id,
+          "topup",
+          `Test money received: ₹${args.amount}`,
+          `${sender.name || sender.phone} sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${recipientDeposit}. (Simulated test money — no real payment.)`,
+          now,
+        ),
+        notifyStmt(
+          db,
+          sender.id,
+          "account",
+          `QR test send: ₹${args.amount}`,
+          `You sent ₹${args.amount} by QR to ${recipient.name || recipient.phone}. Your Deposit Amount is now ₹${senderDeposit}. (Simulated test money — no real payment.)`,
+          now,
+        ),
+      ];
+      const [first, ...rest] = stmts;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        ref,
+        amount: args.amount,
+        recipientName: recipient.name,
+        recipientPhone: recipient.phone,
+        senderDepositBalance: senderDeposit,
+        recipientDepositBalance: recipientDeposit,
+      };
+    },
+  }),
+
+  adminQrSend: defineAction({
+    description:
+      "Admin: simulates sending test money to a player by their QR pay string (scanned or typed in manually). The admin has no wallet to debit, so this credits the player's Deposit Amount only, logged as an admin adjustment (walletTxns kind admin_adjust + balanceAdjustments row, mode add) and as a QR transfer with a shared ref. No real money moves. Amount ₹1–₹50,000 per send. Requires an admin session.",
+    request: z.object({
+      token: z.string().min(1),
+      payString: z.string().trim().min(1).max(200),
+      amount: z
+        .number()
+        .int()
+        .min(1, "Enter an amount of at least ₹1")
+        .max(ADJUST_MAX, "One QR send can move at most ₹50,000"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      ref: z.string(),
+      amount: z.number(),
+      recipientName: z.string(),
+      recipientPhone: z.string(),
+      recipientDepositBalance: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const now = Date.now();
+      const identifier = parsePayString(args.payString);
+      if (!identifier) {
+        throw new Error(
+          "That QR code is not an Ending World test pay code. Scan a player's Ending World QR code, or type their test pay string (endingworld:test:…).",
+        );
+      }
+      const recipient = await userForPayIdentifier(db, identifier);
+      if (!recipient) {
+        throw new Error(
+          "No player account matches that QR code. Check the code and try again.",
+        );
+      }
+      const ref = randomRef("qr");
+      const newDeposit = recipient.depositBalance + args.amount;
+      const newBalance = newDeposit + recipient.winningBalance;
+      const stmts: any[] = [
+        db
+          .update(schema.users)
+          .set({ depositBalance: newDeposit, balance: newBalance })
+          .where(eq(schema.users.id, recipient.id)),
+        db.insert(schema.walletTxns).values({
+          userId: recipient.id,
+          kind: "admin_adjust",
+          amount: args.amount,
+          balanceAfter: newBalance,
+          depositAfter: newDeposit,
+          winningAfter: recipient.winningBalance,
+          ref,
+          note: `Admin QR test send of ₹${args.amount} to your Deposit Amount (was ₹${recipient.depositBalance}, now ₹${newDeposit}). (Test mode — simulated test money, no real payment.)`,
+          createdAt: now,
+        }),
+        db.insert(schema.balanceAdjustments).values({
+          userId: recipient.id,
+          mode: "add",
+          amount: args.amount,
+          previousDeposit: recipient.depositBalance,
+          newDeposit,
+          note: "QR test send from admin",
+          ref,
+          createdAt: now,
+        }),
+        db.insert(schema.qrTransfers).values({
+          senderUserId: null,
+          recipientUserId: recipient.id,
+          amount: args.amount,
+          payString: args.payString.trim(),
+          ref,
+          createdAt: now,
+        }),
+        notifyStmt(
+          db,
+          recipient.id,
+          "topup",
+          `Test money received: ₹${args.amount}`,
+          `The admin sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${newDeposit}. (Simulated test money — no real payment.)`,
+          now,
+        ),
+      ];
+      const [first, ...rest] = stmts;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        ref,
+        amount: args.amount,
+        recipientName: recipient.name,
+        recipientPhone: recipient.phone,
+        recipientDepositBalance: newDeposit,
+      };
     },
   }),
 } satisfies ActionsModule;
