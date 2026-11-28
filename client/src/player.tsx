@@ -431,6 +431,10 @@ export function PlayerApp(props: {
       setResultBoard({ drawId: data.drawId, results: res });
   };
   // Settled draw times (drawAt = startsAt + 27 min) for the schedule grid.
+  // Primary source: the server's declaredDrawAts — every draw declared
+  // today, no history cap, no login requirement. Fallback (older
+  // backends): the capped history / last-100 results.
+  const declaredDrawAts = data?.declaredDrawAts ?? [];
   const settledStarts = [
     ...(lastResults.data?.results ?? []),
     ...(data?.history ?? []),
@@ -569,7 +573,11 @@ export function PlayerApp(props: {
         />
       </main>
 
-      <DaySchedule settledStarts={settledStarts} nowMs={serverNow} />
+      <DaySchedule
+        declaredDrawAts={declaredDrawAts}
+        settledStarts={settledStarts}
+        nowMs={serverNow}
+      />
 
       {user && (
         <div className="board" aria-label="Your account">
@@ -962,7 +970,7 @@ function AuthModal(props: {
                   ~2.2s): table spins in, cards deal and flip, then the
                   login card rises in the lower half. */}
               <PokerTableIntro />
-              <div className="ew-login-rise" style={{ animationDelay: "1.9s" }}>
+              <div className="ew-login-rise" style={{ animationDelay: "1.3s" }}>
                 <div className="tabs">
                   <button
                     type="button"
@@ -3502,8 +3510,16 @@ function HowToPlayModal(props: { onClose: () => void }) {
 
 // Full-day draw schedule — the preview's 25-slot grid (9:00 AM–9:00 PM,
 // every 30 mins). A slot is marked DECLARED only when a real settled
-// round exists for it; NEXT is the next slot after now (IST).
-function DaySchedule(props: { settledStarts: number[]; nowMs: number }) {
+// round exists for it; NEXT is the next slot after now (IST). Primary
+// source is the server's declaredDrawAts (every declared draw today);
+// settledStarts (capped history) is only a fallback for older backends.
+// After the last draw (past 9 PM) every slot is DECLARED and the next
+// draw is tomorrow 9:00 AM — no slot is highlighted NEXT then.
+function DaySchedule(props: {
+  declaredDrawAts: number[];
+  settledStarts: number[];
+  nowMs: number;
+}) {
   const now = istParts(props.nowMs);
   const nowMin = now.h * 60 + now.mi;
   const slots: number[] = [];
@@ -3516,8 +3532,19 @@ function DaySchedule(props: { settledStarts: number[]; nowMs: number }) {
     }
   }
   if (nowMin < 9 * 60) nextIdx = 0;
-  const declared = (slotMin: number) =>
-    props.settledStarts.some((ms) => {
+  const declared = (slotMin: number) => {
+    if (props.declaredDrawAts.length > 0) {
+      return props.declaredDrawAts.some((ms) => {
+        const p = istParts(ms);
+        return (
+          p.y === now.y &&
+          p.mo === now.mo &&
+          p.d === now.d &&
+          p.h * 60 + p.mi === slotMin
+        );
+      });
+    }
+    return props.settledStarts.some((ms) => {
       const p = istParts(ms);
       return (
         p.y === now.y &&
@@ -3526,6 +3553,8 @@ function DaySchedule(props: { settledStarts: number[]; nowMs: number }) {
         p.h * 60 + p.mi === slotMin
       );
     });
+  };
+  const allDone = slots.every((m) => declared(m));
   return (
     <div className="board">
       <section className="section" aria-label="Full day draw schedule">
@@ -3534,8 +3563,9 @@ function DaySchedule(props: { settledStarts: number[]; nowMs: number }) {
           First draw <b>9:00 AM</b> — betting for it opens at <b>8:33 AM</b> —
           last draw <b>9:00 PM</b>, one draw every <b>30 minutes</b> —{" "}
           <b>25 draws per day</b>. No draws before 9 AM or after 9 PM.
-          Highlighted slot is the next draw; green slots are already
-          declared.
+          {allDone
+            ? " All 25 draws are declared — next draw tomorrow 9:00 AM."
+            : " Highlighted slot is the next draw; green slots are already declared."}
         </p>
         <div className="sched-grid">
           {slots.map((mins, idx) => {

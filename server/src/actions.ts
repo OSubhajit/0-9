@@ -500,6 +500,40 @@ async function syncRounds(db: Db, now: number): Promise<DrawSync> {
   for (const r of due) {
     if (now >= drawAtOf(r)) await settleRound(db, r, now);
   }
+  // Backfill: a slot whose window passed with no API call never got its
+  // rounds created, so it could never settle — and the schedule grid
+  // would show it UPCOMING forever even though its draw time is past.
+  // Create + settle any missing past slot today. One SELECT for today's
+  // rounds first; only missing (game, slot) pairs are created, so this
+  // stays cheap on every poll. A backfilled round settles exactly as a
+  // live one would (same crowd plan, same least-selected computation —
+  // nothing is faked, the result is computed from the entries).
+  const dayParts = istParts(now);
+  const dayStartUtc =
+    Date.UTC(dayParts.y, dayParts.m, dayParts.d) - IST_OFFSET_MS;
+  const todayStartsAtMin = dayStartUtc + (DRAW_START_MIN - 27) * 60_000;
+  const todayStartsAtMax = dayStartUtc + (DRAW_END_MIN - 27) * 60_000;
+  const todayRounds = await db
+    .select()
+    .from(schema.rounds)
+    .where(
+      and(
+        gte(schema.rounds.startsAt, todayStartsAtMin),
+        lte(schema.rounds.startsAt, todayStartsAtMax),
+      ),
+    );
+  const haveRound = new Set(
+    todayRounds.map((r) => `${r.game}:${r.startsAt}`),
+  );
+  for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+    const pastSlot = slotForDraw(dayStartUtc + min * 60_000);
+    if (pastSlot.drawAt > now) break;
+    for (const game of GAMES) {
+      if (haveRound.has(`${game}:${pastSlot.startsAt}`)) continue;
+      const created = await getOrCreateRound(db, game, pastSlot);
+      if (now >= drawAtOf(created)) await settleRound(db, created, now);
+    }
+  }
   const rounds: (typeof schema.rounds.$inferSelect)[] = [];
   if (slot) {
     for (const game of GAMES) {
@@ -1235,6 +1269,12 @@ export const Actions = {
       myDepositBalance: z.number().nullable(),
       myWinningBalance: z.number().nullable(),
       history: z.array(roundSummaryShape),
+      // Distinct draw times (epoch ms, IST :00/:30) of every draw
+      // declared so far today — the schedule grid's source of truth.
+      // history above is capped at 8 rounds (≈ the last 3 slots) and
+      // getLastResults is login-gated, so neither can drive the grid:
+      // guests saw only the last 3 slots DECLARED and the rest UPCOMING.
+      declaredDrawAts: z.array(z.number()),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -1255,6 +1295,32 @@ export const Actions = {
       for (const r of settled) {
         summaries.push(await roundSummary(db, r, user?.id ?? null));
       }
+      // Every draw declared today, from the rounds table directly —
+      // no history cap, no login requirement. syncRounds above already
+      // backfilled + settled any missing past slot, so this is complete.
+      const todayParts = istParts(now);
+      const todayDayStartUtc =
+        Date.UTC(todayParts.y, todayParts.m, todayParts.d) - IST_OFFSET_MS;
+      const declaredRows = await db
+        .select()
+        .from(schema.rounds)
+        .where(
+          and(
+            eq(schema.rounds.status, "settled"),
+            gte(
+              schema.rounds.startsAt,
+              todayDayStartUtc + (DRAW_START_MIN - 27) * 60_000,
+            ),
+            lte(
+              schema.rounds.startsAt,
+              todayDayStartUtc + (DRAW_END_MIN - 27) * 60_000,
+            ),
+          ),
+        )
+        .limit(100);
+      const declaredDrawAts = [
+        ...new Set(declaredRows.map((r) => drawAtOf(r))),
+      ].sort((a, b) => a - b);
 
       const games = [];
       for (const game of GAMES) {
@@ -1334,6 +1400,7 @@ export const Actions = {
         myDepositBalance: user ? user.depositBalance : null,
         myWinningBalance: user ? user.winningBalance : null,
         history: summaries,
+        declaredDrawAts,
       };
     },
   }),
