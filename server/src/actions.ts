@@ -196,7 +196,7 @@ async function getOrCreateRound(
 
   const plan = crowdPlan(cycleStart);
   if (plan.length > 0) {
-    const stmts: BatchItem<"sqlite">[] = plan.map((p) =>
+    const stmts: any[] = plan.map((p) =>
       db.insert(schema.bets).values({
         roundId: round.id,
         userId: null,
@@ -278,7 +278,7 @@ async function settleRound(
     winByUser.set(b.userId, (winByUser.get(b.userId) ?? 0) + b.stake * 2);
   }
 
-  const stmts: BatchItem<"sqlite">[] = [];
+  const stmts: any[] = [];
   let payoutTotal = 0;
   for (const [userId, credit] of winByUser) {
     const urows = await db
@@ -425,7 +425,7 @@ async function settleWithdrawals(db: Db, now: number) {
     .select()
     .from(schema.withdrawals)
     .where(eq(schema.withdrawals.status, "processing"));
-  const stmts: BatchItem<"sqlite">[] = [];
+  const stmts: any[] = [];
   for (const w of pending) {
     if (now - w.createdAt >= WITHDRAW_PAID_AFTER_MS) {
       stmts.push(
@@ -962,7 +962,7 @@ export const Actions = {
       if (otp.expiresAt < now) {
         throw new Error("That OTP has expired. Request a new one.");
       }
-      const stmts: BatchItem<"sqlite">[] = [
+      const stmts: any[] = [
         db
           .update(schema.otpCodes)
           .set({ consumed: 1 })
@@ -1175,7 +1175,7 @@ export const Actions = {
       const newDeposit = user.depositBalance - fromDeposit;
       const newWinning = user.winningBalance - fromWinning;
       const newBalance = newDeposit + newWinning;
-      const stmts: BatchItem<"sqlite">[] = [
+      const stmts: any[] = [
         db
           .update(schema.users)
           .set({
@@ -1258,7 +1258,7 @@ export const Actions = {
       // Deposits go to the Deposit Amount only.
       const newDeposit = user.depositBalance + args.amount;
       const newTotal = newDeposit + user.winningBalance;
-      const stmts: BatchItem<"sqlite">[] = [
+      const stmts: any[] = [
         db
           .update(schema.users)
           .set({ depositBalance: newDeposit, balance: newTotal })
@@ -1363,7 +1363,7 @@ export const Actions = {
       const w = inserted[0];
       if (!w) throw new Error("Could not start the withdrawal");
       const claimsUsedNow = info.claimsUsed + 1;
-      const stmts: BatchItem<"sqlite">[] = [
+      const stmts: any[] = [
         db
           .update(schema.users)
           .set({
@@ -2367,7 +2367,7 @@ export const Actions = {
           "No registered users yet — there is nobody to send the notification to.",
         );
       }
-      const stmts: BatchItem<"sqlite">[] = allUsers.map((u) =>
+      const stmts: any[] = allUsers.map((u) =>
         db.insert(schema.notifications).values({
           userId: u.id,
           kind: "broadcast",
@@ -2417,7 +2417,7 @@ export const Actions = {
       await requireAdmin(db, args.token);
       const now = Date.now();
       const uniqueIds = [...new Set(args.userIds)];
-      const stmts: BatchItem<"sqlite">[] = [];
+      const stmts: any[] = [];
       let updated = 0;
       for (const userId of uniqueIds) {
         const rows = await db
@@ -2478,7 +2478,7 @@ export const Actions = {
           "The swap window for this round has closed. Swaps are only allowed inside the 20s betting window — wait for the next round.",
         );
       }
-      const stmts: BatchItem<"sqlite">[] = [
+      const stmts: any[] = [
         db
           .update(schema.rounds)
           .set({ overrideDigit: args.digit })
