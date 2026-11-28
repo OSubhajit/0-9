@@ -1,4 +1,5 @@
 import { Elysia } from "elysia";
+import { cors } from "@elysiajs/cors";
 import { Pool } from "pg";
 import { drizzle } from "drizzle-orm/node-postgres";
 import * as schema from "./schema";
@@ -7,8 +8,14 @@ const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
 const pool = new Pool({ connectionString: databaseUrl, ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false }, max: Number(process.env.PGPOOL_MAX ?? 10) });
 const database = drizzle(pool, { schema });
-const context = { db: <T,>() => database as any, invalidateQueries: () => undefined };
-const app = new Elysia()
+const databaseWithBatch = Object.assign(database, {
+  batch: async (statements: any[]) => database.transaction(async (tx) => {
+    for (const statement of statements) await tx.execute(statement);
+  }),
+});
+const context = { db: <T,>() => databaseWithBatch as any, invalidateQueries: () => undefined };
+const allowedOrigins = (process.env.CORS_ORIGIN ?? "http://localhost:5173").split(",").map((origin) => origin.trim()).filter(Boolean);
+const app = new Elysia().use(cors({ origin: allowedOrigins, credentials: true }))
   .get("/health", async () => { await pool.query("SELECT 1"); return { ok: true, mode: "TEST_ONLY" }; })
   .post("/api/actions/:action", async ({ params, body, set }) => {
     const action = Actions[params.action as keyof typeof Actions] as any;
