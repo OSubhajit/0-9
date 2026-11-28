@@ -4,5 +4,5 @@ export default defineConfig({
   schema: "./server/src/schema.ts",
   out: "./drizzle/migrations",
   dialect: "postgresql",
-  dbCredentials: { url: process.env.DATABASE_URL ?? "postgresql://postgres:postgres@localhost:5432/number_game" },
+  dbCredentials: { url: process.env.DATABASE_URL ?? "" }, // DATABASE_URL is required; no default credentials are shipped
 });

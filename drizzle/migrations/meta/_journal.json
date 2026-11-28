@@ -8,6 +8,13 @@
       "when": 1795824000000,
       "tag": "0000_postgres_initial",
       "breakpoints": true
+    },
+    {
+      "idx": 1,
+      "version": "7",
+      "when": 1795834029902,
+      "tag": "0001_deep_snowbird",
+      "breakpoints": true
     }
   ]
 }
