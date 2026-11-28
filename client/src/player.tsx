@@ -2,8 +2,6 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 
-const FIELDS = actionFields<typeof Actions>();
-
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
 type LastResultsData = ApiResponse<typeof api, "getLastResults">;
