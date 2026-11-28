@@ -4,6 +4,8 @@ on:
     branches: [deployment/postgres-migration]
   pull_request:
     branches: [main]
+permissions:
+  contents: write
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -13,5 +15,14 @@ jobs:
         with:
           bun-version: 1.4.5
       - run: bun install
+      - name: Commit refreshed Bun lockfile
+        run: |
+          if ! git diff --quiet -- bun.lock; then
+            git config user.name "github-actions[bot]"
+            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+            git add bun.lock
+            git commit -m "chore: refresh Bun lockfile"
+            git push
+          fi
       - run: bun run typecheck
       - run: bun run build
