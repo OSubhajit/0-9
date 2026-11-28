@@ -1,20 +1,18 @@
-// Typed RPC client. Types come straight from `server/src/actions.ts` — no
-// codegen. `createActionClient` returns a proxy that POSTs `{action, args}`
-// to `./actions` and returns the typed response.
-//
-// `import type { Actions }` is type-only by design: the client bundle never
-// pulls in any server runtime (bun:sqlite, file APIs, etc.). With
-// `verbatimModuleSyntax: true`, dropping `type` is a compile error.
-
 import type { Actions } from "../../server/src/actions";
-import { createActionClient } from "@hatch/space-sdk/client";
-
-export const api = createActionClient<typeof Actions>();
-
-// Re-exported for convenience so client code can do
-//
-//     import { api, type ApiResponse } from "./api";
-//     type Article = ApiResponse<typeof api, "listArticles">["articles"][number];
-//
-// They are also available directly from "@hatch/space-sdk/client".
-export type { ApiRequest, ApiResponse } from "@hatch/space-sdk/client";
+type ActionName = keyof typeof Actions;
+type RequestOf<K extends ActionName> = (typeof Actions)[K] extends { request: { _output: infer T } } ? T : never;
+type ResponseOf<K extends ActionName> = (typeof Actions)[K] extends { response: { _output: infer T } } ? T : never;
+const API_URL = (import.meta as any).env?.VITE_API_URL ?? "";
+async function callAction<K extends ActionName>(action: K, args: RequestOf<K>): Promise<ResponseOf<K>> {
+  const response = await fetch(`${API_URL}/api/actions/${String(action)}`, {
+    method: "POST", headers: { "content-type": "application/json" }, credentials: "include", body: JSON.stringify(args),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) throw new Error(payload?.error || "The request could not be completed.");
+  return payload as ResponseOf<K>;
+}
+export const api = new Proxy({}, { get: (_target, action: string) => (args: unknown) => callAction(action as ActionName, args as never) }) as {
+  [K in ActionName]: (args: RequestOf<K>) => Promise<ResponseOf<K>>
+};
+export type ApiRequest<K extends ActionName> = RequestOf<K>;
+export type ApiResponse<K extends ActionName> = ResponseOf<K>;
