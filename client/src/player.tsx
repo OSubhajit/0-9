@@ -114,6 +114,28 @@ export function PlayerApp(props: {
   );
   const [tab, setTab] = useState<Tab>("dashboard");
   const [resetOpen, setResetOpen] = useState(false);
+  // Guest browsing: the login/signup popup is optional — a guest can
+  // close it ("Back to game") and browse the board without logging in;
+  // login is only required to play or pay. authOpen drives the popup;
+  // authDismissed stops it reopening on its own after being closed.
+  const [authOpen, setAuthOpen] = useState(false);
+  const [authMode, setAuthMode] = useState<"signup" | "login">(
+    hasVisited ? "login" : "signup",
+  );
+  const [authDismissed, setAuthDismissed] = useState(false);
+  const [chartOpen, setChartOpen] = useState(false);
+  const [howToOpen, setHowToOpen] = useState(false);
+  const [resultBoard, setResultBoard] = useState<{
+    drawId: string;
+    results: { game: string; name: string; finalDigit: number }[];
+  } | null>(null);
+  const shownResultRef = useRef("");
+
+  const openAuth = (mode: "signup" | "login") => {
+    setAuthMode(mode);
+    setAuthDismissed(false);
+    setAuthOpen(true);
+  };
 
   useEffect(() => {
     localStorage.removeItem(TOKEN_KEY);
@@ -126,11 +148,21 @@ export function PlayerApp(props: {
   });
   const user = session.data?.user ?? loginUser;
 
+  // Open the login/signup popup once, after Terms are accepted, unless
+  // the guest already closed it. (Placed after `user` is declared.)
+  useEffect(() => {
+    if (termsAccepted && !user && !authDismissed) {
+      setAuthMode(hasVisited ? "login" : "signup");
+      setAuthOpen(true);
+    }
+  }, [termsAccepted, user, authDismissed, hasVisited]);
+
+  // The board is visible to guests too, so getState polls with an empty
+  // token until someone logs in (myEntries/balances are empty then).
   const state = useQuery({
     queryKey: ["state", token],
     queryFn: () => api.getState({ token }),
     refetchInterval: 1000,
-    enabled: !!user,
   });
 
   // Wallet data also feeds the dashboard stats (lifetime totals).
@@ -185,6 +217,7 @@ export function PlayerApp(props: {
   });
 
   const handleLoggedIn = (t: string, u: SessionUser) => {
+    setAuthOpen(false);
     localStorage.setItem(TOKEN_KEY, t);
     localStorage.setItem(VISITED_KEY, "1");
     setToken(t);
@@ -218,17 +251,26 @@ export function PlayerApp(props: {
         : phase === "result" && firstRound
           ? Math.min(1, Math.max(0, msLeft / (3 * 60 * 1000)))
           : 0;
-  const totalEntries = (data?.games ?? []).reduce(
-    (a, g) => a + (g.round?.totalEntries ?? 0),
-    0,
-  );
-  const totalPool = (data?.games ?? []).reduce(
-    (a, g) => a + (g.round?.totalPool ?? 0),
-    0,
-  );
   const allMyEntries = (data?.games ?? []).flatMap((g) =>
     g.myEntries.map((m) => ({ ...m, game: g.game, name: g.name })),
   );
+
+  // Result Board: when a draw settles, open the overlay once for that
+  // draw — digit tiles spin, then settle one game at a time.
+  useEffect(() => {
+    if (phase !== "result" || !data?.drawId) return;
+    if (shownResultRef.current === data.drawId) return;
+    const res = (data?.games ?? [])
+      .map((g) => ({
+        game: g.game,
+        name: g.name,
+        finalDigit: g.lastResult?.finalDigit ?? -1,
+      }))
+      .filter((r) => r.finalDigit >= 0);
+    if (res.length === 0) return;
+    shownResultRef.current = data.drawId;
+    setResultBoard({ drawId: data.drawId, results: res });
+  }, [phase, data?.drawId, data?.games]);
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -262,19 +304,66 @@ export function PlayerApp(props: {
           </p>
         </div>
 
-        {!user ? (
-          <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
-            <p className="text-base font-bold">Ending World</p>
-            <p className="mt-1 text-sm text-[var(--dim)]">
-              {!termsAccepted
-                ? "Please read and accept the Terms and Conditions to continue."
-                : hasVisited
-                  ? "Welcome back — please log in to open your dashboard."
-                  : "Please sign up to open your dashboard."}
-            </p>
-          </div>
-        ) : (
+        {/* Ending World betting board — the dashboard format. Visible
+            to guests and logged-in players alike: guests see live draws,
+            counts and results; tapping a digit asks them to log in. */}
+        <BettingBoard
+          data={data}
+          phase={phase}
+          token={token}
+          loggedIn={!!user}
+          balance={data?.myBalance ?? null}
+          onNeedLogin={() => openAuth(hasVisited ? "login" : "signup")}
+          onReplayResult={() => {
+            const res = (data?.games ?? [])
+              .map((g) => ({
+                game: g.game,
+                name: g.name,
+                finalDigit: g.lastResult?.finalDigit ?? -1,
+              }))
+              .filter((r) => r.finalDigit >= 0);
+            if (res.length > 0 && data?.drawId)
+              setResultBoard({ drawId: data.drawId, results: res });
+          }}
+        />
+
+        {/* Teal login bar — log in here, or your welcome + totals. */}
+        <LoginBar
+          user={user}
+          totalQty={allMyEntries.reduce((a, m) => a + m.entries, 0)}
+          totalAmt={allMyEntries.reduce((a, m) => a + m.stake, 0)}
+          onLoggedIn={handleLoggedIn}
+          onOpenLogin={() => openAuth("login")}
+          onLogout={() => logout.mutate()}
+        />
+
+        {/* Footer nav — RESULT CHART / FREE ACCOUNT / USER LOGIN /
+            HOW TO PLAY, plus the Android app badge. */}
+        <FooterNav
+          onResultChart={() => setChartOpen(true)}
+          onFreeAccount={() =>
+            user ? setTab("profile") : openAuth("signup")
+          }
+          onUserLogin={() => (user ? setTab("profile") : openAuth("login"))}
+          onHowToPlay={() => setHowToOpen(true)}
+        />
+        <p className="mt-2 text-center text-[11px] text-[var(--dim)]">
+          Purchase of lottery using this website is strictly prohibited in
+          the states where lotteries are banned. You must be above 18 years
+          to play Online Lottery. © Ending World. All rights reserved.
+        </p>
+
+        {!user && (
+          <p className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-2 text-center text-sm text-[var(--dim)]">
+            Browsing is free — log in to play, pay and see your balance.
+          </p>
+        )}
+
+        {user && (
           <>
+            {/* Pay panel — right under the betting grid. */}
+            <PayPanel token={token} />
+
             {/* Amounts strip — the two amounts, always shown separately */}
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
@@ -367,111 +456,6 @@ export function PlayerApp(props: {
 
             {tab === "dashboard" && (
               <>
-                {/* Draw hero — one shared draw for all three games */}
-                <section
-                  aria-label="Live draw"
-                  className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
-                >
-                  <div className="flex items-end justify-between gap-3">
-                    <div>
-                      <p className="text-[11px] tracking-widest text-[var(--dim)]">
-                        DRAW{" "}
-                        <span className="mono">
-                          {data?.drawId ?? "—"}
-                        </span>
-                      </p>
-                      <p className="mono text-6xl leading-none font-bold">
-                        {phase === "closed" ? (
-                          <span className="text-2xl">CLOSED</span>
-                        ) : (
-                          mmss
-                        )}
-                      </p>
-                      <p className="mt-1 text-sm text-[var(--dim)]">
-                        {phase === "betting"
-                          ? "Betting open — least-picked digit wins 2×"
-                          : phase === "locked"
-                            ? "Betting locked — draw in a moment"
-                            : phase === "result"
-                              ? "Result showing — next draw opens shortly"
-                              : `Draws closed — next draw ${data?.nextDrawAt ? dateTimeOf(data.nextDrawAt) : ""}`}
-                      </p>
-                    </div>
-                    <div className="text-right">
-                      <p className="text-[11px] tracking-widest text-[var(--dim)]">
-                        ENTRIES
-                      </p>
-                      <p className="mono text-xl font-bold">{totalEntries}</p>
-                      <p className="text-[11px] tracking-widest text-[var(--dim)]">
-                        POOL
-                      </p>
-                      <p className="mono text-xl font-bold text-[var(--accent)]">
-                        {inr(totalPool)}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div
-                    className="mt-3 h-2 w-full bg-[var(--surface-2)]"
-                    role="progressbar"
-                    aria-label="Time left in this phase"
-                    aria-valuemin={0}
-                    aria-valuemax={100}
-                    aria-valuenow={Math.round(betProgress * 100)}
-                  >
-                    <div
-                      className={`h-full ${phase === "result" ? "bg-[var(--win)]" : "bg-[var(--accent)]"}`}
-                      style={{ width: `${betProgress * 100}%` }}
-                    />
-                  </div>
-                  <p className="mt-2 text-xs text-[var(--dim)]">
-                    Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Betting
-                    locks 2 minutes before each draw.
-                  </p>
-                </section>
-
-                {/* One betting grid per game, all for the same draw */}
-                {(data?.games ?? []).map((g) => (
-                  <section
-                    key={g.game}
-                    aria-label={g.name}
-                    className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
-                  >
-                    <div className="flex items-baseline justify-between gap-2">
-                      <h2 className="text-base font-bold">
-                        {g.name}{" "}
-                        <span className="text-xs font-normal tracking-widest text-[var(--dim)]">
-                          {g.sub}
-                        </span>
-                      </h2>
-                      <span className="mono text-xs text-[var(--dim)]">
-                        Draw #{g.round?.id ?? "—"}
-                      </span>
-                    </div>
-                    {phase === "result" && g.lastResult ? (
-                      <ResultBanner result={g.lastResult} />
-                    ) : g.lastResult ? (
-                      <p className="mt-1 text-xs text-[var(--dim)]">
-                        Last draw: winning digit{" "}
-                        <span className="mono font-bold text-[var(--win)]">
-                          {g.lastResult.finalDigit}
-                        </span>
-                      </p>
-                    ) : null}
-                    <DigitGrid
-                      token={token}
-                      loggedIn={!!user}
-                      game={g.game}
-                      gameName={g.name}
-                      counts={g.round?.counts ?? new Array(10).fill(0)}
-                      stakes={g.round?.stakes ?? new Array(10).fill(0)}
-                      myEntries={g.myEntries}
-                      bettingOpen={phase === "betting"}
-                      balance={data?.myBalance ?? null}
-                    />
-                  </section>
-                ))}
-
                 {/* My picks this draw */}
                 <section
                   aria-label="My picks this draw"
@@ -551,14 +535,39 @@ export function PlayerApp(props: {
       {/* 1) Terms popup — first thing on every visit. */}
       {!termsAccepted && <TermsModal onAccept={() => setTermsAccepted(true)} />}
 
-      {/* 2) Signup (first-time visitor) / Login (returning) popup. */}
-      {termsAccepted && !user && (
+      {/* 2) Signup (first-time visitor) / Login (returning) popup.
+          Optional: a guest can close it and browse the board. */}
+      {termsAccepted && !user && authOpen && (
         <AuthModal
-          initialMode={hasVisited ? "login" : "signup"}
+          initialMode={authMode}
           onLoggedIn={handleLoggedIn}
           onAdminUnlocked={props.onAdminUnlocked}
+          onClose={() => {
+            setAuthOpen(false);
+            setAuthDismissed(true);
+          }}
         />
       )}
+
+      {/* Result Board overlay — digit tiles settle one by one. */}
+      {resultBoard && (
+        <ResultBoardOverlay
+          drawId={resultBoard.drawId}
+          results={resultBoard.results}
+          onClose={() => setResultBoard(null)}
+        />
+      )}
+
+      {/* Result Chart — last 100 results. */}
+      {chartOpen && (
+        <ResultChartModal
+          results={lastResults.data?.results ?? data?.history ?? []}
+          onClose={() => setChartOpen(false)}
+        />
+      )}
+
+      {/* How to play. */}
+      {howToOpen && <HowToPlayModal onClose={() => setHowToOpen(false)} />}
 
       {/* Password reset opened from the About page. */}
       {resetOpen && user && (
@@ -659,6 +668,7 @@ function AuthModal(props: {
   initialMode: "signup" | "login";
   onLoggedIn: (token: string, user: SessionUser) => void;
   onAdminUnlocked: (token: string) => void;
+  onClose: () => void;
 }) {
   const [mode, setMode] = useState<"signup" | "login">(props.initialMode);
   const [showReset, setShowReset] = useState(false);
@@ -745,6 +755,14 @@ function AuthModal(props: {
         />
       )}
       </div>
+      {/* Login is optional: a guest can go back and browse the board. */}
+      <button
+        type="button"
+        onClick={props.onClose}
+        className="mt-3 w-full border border-[var(--border)] px-3 py-2 text-sm text-[var(--dim)]"
+      >
+        Back to game — browse without logging in
+      </button>
     </ModalShell>
   );
 }
@@ -1884,6 +1902,7 @@ function DigitGrid(props: {
   myEntries: { digit: number; entries: number; stake: number }[];
   bettingOpen: boolean;
   balance: number | null;
+  onNeedLogin: () => void;
 }) {
   const queryClient = useQueryClient();
   const [error, setError] = useState("");
@@ -1908,8 +1927,8 @@ function DigitGrid(props: {
   const cantAfford = props.balance !== null && props.balance < BET;
 
   return (
-    <section aria-label="Pick a number" className="mt-3">
-      <div className="grid grid-cols-5 gap-2">
+    <section aria-label="Pick a number" className="mt-2">
+      <div className="grid grid-cols-5 gap-1 sm:grid-cols-10 sm:gap-1.5">
         {props.counts.map((count, digit) => {
           const mine = props.myEntries.find((m) => m.digit === digit);
           const leading = minCount !== null && count === minCount && count >= 1;
@@ -1921,7 +1940,7 @@ function DigitGrid(props: {
               disabled={!props.bettingOpen || bet.isPending}
               onClick={() => {
                 if (!props.loggedIn) {
-                  setError("Log in with your mobile number first — then deposit (test mode) and play.");
+                  props.onNeedLogin();
                   return;
                 }
                 bet.mutate(digit);
@@ -1932,7 +1951,7 @@ function DigitGrid(props: {
                   : "border-[var(--border)] bg-[var(--surface)]"
               } disabled:opacity-50`}
             >
-              <span className="mono block text-3xl font-bold">{digit}</span>
+              <span className="mono block text-2xl font-bold text-[var(--text)] sm:text-3xl">{digit}</span>
               <span className="mono block text-[11px] text-[var(--dim)]">
                 {count} {count === 1 ? "entry" : "entries"}
               </span>
@@ -1953,7 +1972,7 @@ function DigitGrid(props: {
           );
         })}
       </div>
-      <p className="mt-2 text-xs text-[var(--dim)]">
+      <p className="mt-2 text-xs text-white/85">
         Tap a digit to buy one entry for {inr(BET)}. Tap again for another
         entry on the same digit. Stakes are taken from your Deposit Amount
         first, then from your Winning Amount.
@@ -1962,10 +1981,10 @@ function DigitGrid(props: {
           " Your total balance is below ₹10 — deposit in Wallet to keep playing."}
       </p>
       {notice && !error && (
-        <p className="mt-1 text-sm text-[var(--win)]">{notice}</p>
+        <p className="mt-1 text-sm font-bold text-white">{notice}</p>
       )}
       {error && (
-        <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
+        <p role="alert" className="mt-1 text-sm font-bold text-white">
           {error}
         </p>
       )}
@@ -2669,5 +2688,532 @@ function ProfilePanel(props: {
         shown on screen — no SMS is sent in test mode.
       </p>
     </section>
+  );
+}
+
+/* ------------------------------------------------------------------ */
+/* Ending World dashboard format (ported from the dashboard preview): */
+/* one board — banner (above) > 4 pills > 3-row digit grid > teal     */
+/* login bar > footer nav — with the live 30-min / OTP / wallet / QR  */
+/* engine behind it. Demo-only behaviour (15-min draws, 2-digit      */
+/* results, Win 100, fake login) is deliberately NOT copied.          */
+/* ------------------------------------------------------------------ */
+
+const GAME_ROW_COLORS: Record<string, string> = {
+  sangam: "#0e7490",
+  chetak: "#15803d",
+  super: "#1d4ed8",
+};
+const GAME_SR: Record<string, string> = {
+  sangam: "A",
+  chetak: "B",
+  super: "C",
+};
+
+function BettingBoard(props: {
+  data: State | undefined;
+  phase: State["phase"];
+  token: string;
+  loggedIn: boolean;
+  balance: number | null;
+  onNeedLogin: () => void;
+  onReplayResult: () => void;
+}) {
+  const games = props.data?.games ?? [];
+  return (
+    <section
+      aria-label="Betting board"
+      className="mt-3 rounded-md border-2 border-[#99f6e4] bg-[#0b2422] px-2 py-2 sm:px-3"
+    >
+      {/* Header row — desktop only; mobile shows each game as a card. */}
+      <div className="hidden grid-cols-[minmax(148px,2.05fr)_0.42fr_0.55fr_repeat(10,minmax(36px,0.8fr))_1.02fr_1.02fr_1.12fr] gap-1 bg-[#111827] px-2 py-1 text-[11px] font-bold tracking-wider text-white md:grid">
+        <span>Name</span>
+        <span>Sr.</span>
+        <span>Win</span>
+        {Array.from({ length: 10 }, (_, d) => (
+          <span key={d} className="text-center">
+            {d}
+          </span>
+        ))}
+        <span className="text-center">Qty.</span>
+        <span className="text-center">Amt.</span>
+        <span>Last result</span>
+      </div>
+      {games.length === 0 ? (
+        <p className="px-2 py-4 text-center text-sm text-white/80">
+          Loading live draws…
+        </p>
+      ) : (
+        games.map((g) => {
+          const myQty = g.myEntries.reduce((a, m) => a + m.entries, 0);
+          const myAmt = g.myEntries.reduce((a, m) => a + m.stake, 0);
+          return (
+            <div
+              key={g.game}
+              className="mt-2 rounded-md px-2 py-2 text-white"
+              style={{ background: GAME_ROW_COLORS[g.game] ?? "#0e7490" }}
+            >
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <h2 className="text-base font-bold">
+                  {g.name}{" "}
+                  <span className="text-xs font-normal tracking-widest text-white/80">
+                    {g.sub}
+                  </span>
+                </h2>
+                <span className="mono text-xs">
+                  Sr. {GAME_SR[g.game] ?? "—"} · Win 2× · Draw #
+                  {g.round?.id ?? "—"}
+                </span>
+                <span className="mono ml-auto text-xs">
+                  Qty {myQty} · Amt {inr(myAmt)}
+                </span>
+              </div>
+              <DigitGrid
+                token={props.token}
+                loggedIn={props.loggedIn}
+                game={g.game}
+                gameName={g.name}
+                counts={g.round?.counts ?? new Array(10).fill(0)}
+                stakes={g.round?.stakes ?? new Array(10).fill(0)}
+                myEntries={g.myEntries}
+                bettingOpen={props.phase === "betting"}
+                balance={props.balance}
+                onNeedLogin={props.onNeedLogin}
+              />
+              <div className="mt-2 flex flex-wrap items-center justify-between gap-2">
+                <p className="text-xs text-white/85">
+                  {props.phase === "betting"
+                    ? "Betting open — least-picked digit wins 2×"
+                    : props.phase === "locked"
+                      ? "Betting locked — draw in a moment"
+                      : props.phase === "result"
+                        ? "Result showing — next draw opens shortly"
+                        : "Draws closed — next draw 09:00 AM IST"}
+                </p>
+                <button
+                  type="button"
+                  onClick={props.onReplayResult}
+                  className="rounded bg-[#ccfbf1] px-2 py-1 text-sm font-bold text-[#0b2422]"
+                >
+                  Last result:{" "}
+                  {g.lastResult ? g.lastResult.finalDigit : "—"}
+                </button>
+              </div>
+            </div>
+          );
+        })
+      )}
+      <p className="mt-2 px-1 text-[11px] text-white/70">
+        Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Betting locks 2
+        minutes before each draw. Least-picked digit wins 2×.
+      </p>
+    </section>
+  );
+}
+
+// Teal login bar from the dashboard: LOGINID (mobile) + PASSWORD +
+// Login runs the real server password login; empty fields shake red.
+// The admin number is refused by password login on the server and must
+// use OTP instead, so the bar can never open the admin side.
+function LoginBar(props: {
+  user: SessionUser | null;
+  totalQty: number;
+  totalAmt: number;
+  onLoggedIn: (token: string, user: SessionUser) => void;
+  onOpenLogin: () => void;
+  onLogout: () => void;
+}) {
+  const [phone, setPhone] = useState("");
+  const [password, setPassword] = useState("");
+  const [error, setError] = useState("");
+  const [shake, setShake] = useState(false);
+  const login = useMutation({
+    mutationFn: async () => await api.loginWithPassword({ phone, password }),
+    onSuccess: (res) => {
+      setError("");
+      props.onLoggedIn(res.token, res.user);
+    },
+    onError: (e) => setError(e instanceof Error ? e.message : String(e)),
+  });
+
+  if (props.user) {
+    return (
+      <div className="ew-login-bar mt-2 flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-white">
+        <p className="text-sm font-bold">
+          Welcome, {props.user.name || props.user.phone}
+        </p>
+        <span className="mono ml-auto text-sm">
+          Total Qty: {props.totalQty}
+        </span>
+        <span className="mono text-sm">Total Amt: {inr(props.totalAmt)}</span>
+        <button
+          type="button"
+          onClick={props.onLogout}
+          className="rounded bg-white/20 px-2 py-1 text-xs font-bold"
+        >
+          Log out
+        </button>
+      </div>
+    );
+  }
+
+  return (
+    <form
+      className={`ew-login-bar mt-2 flex flex-wrap items-center gap-2 rounded-md px-3 py-2 text-white ${shake ? "ew-shake" : ""}`}
+      onSubmit={(e) => {
+        e.preventDefault();
+        if (!phone.trim() || !password) {
+          setShake(true);
+          setError("Enter your LOGINID and PASSWORD.");
+          setTimeout(() => setShake(false), 500);
+          return;
+        }
+        setError("");
+        login.mutate();
+      }}
+    >
+      <label htmlFor="loginbar-phone" className="text-xs font-bold tracking-wider">
+        LOGINID:
+      </label>
+      <input
+        id="loginbar-phone"
+        value={phone}
+        onChange={(e) => setPhone(e.target.value)}
+        inputMode="tel"
+        placeholder="Mobile number"
+        aria-label="Login ID — mobile number"
+        className={`w-40 rounded border px-2 py-1 text-sm text-slate-900 ${shake && !phone.trim() ? "border-red-500 outline-2 outline-red-500" : "border-[#7a7a7a]"}`}
+      />
+      <label htmlFor="loginbar-password" className="text-xs font-bold tracking-wider">
+        PASSWORD:
+      </label>
+      <input
+        id="loginbar-password"
+        type="password"
+        value={password}
+        onChange={(e) => setPassword(e.target.value)}
+        placeholder="Password"
+        aria-label="Password"
+        className="w-40 rounded border border-[#7a7a7a] px-2 py-1 text-sm text-slate-900"
+      />
+      <button
+        type="submit"
+        disabled={login.isPending}
+        className="rounded bg-[#9ca3af] px-4 py-1.5 text-sm font-bold text-slate-900 disabled:opacity-50"
+      >
+        {login.isPending ? "Logging in…" : "Login"}
+      </button>
+      <button
+        type="button"
+        onClick={props.onOpenLogin}
+        className="rounded bg-white/20 px-2 py-1.5 text-xs font-bold"
+      >
+        Login with OTP
+      </button>
+      <span className="mono ml-auto text-sm">Total Qty: {props.totalQty}</span>
+      <span className="mono text-sm">Total Amt: {inr(props.totalAmt)}</span>
+      {error && (
+        <p role="alert" className="w-full text-xs font-bold text-yellow-200">
+          {error}
+        </p>
+      )}
+    </form>
+  );
+}
+
+// Footer nav — the four orange buttons + the Android app badge.
+function FooterNav(props: {
+  onResultChart: () => void;
+  onFreeAccount: () => void;
+  onUserLogin: () => void;
+  onHowToPlay: () => void;
+}) {
+  return (
+    <div className="mt-2 rounded-md bg-[#0b2422] px-2 py-3">
+      <div className="grid grid-cols-2 gap-2 sm:grid-cols-4">
+        <button
+          type="button"
+          onClick={props.onResultChart}
+          className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
+        >
+          RESULT CHART
+        </button>
+        <button
+          type="button"
+          onClick={props.onFreeAccount}
+          className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
+        >
+          FREE ACCOUNT
+        </button>
+        <button
+          type="button"
+          onClick={props.onUserLogin}
+          className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
+        >
+          USER LOGIN
+        </button>
+        <button
+          type="button"
+          onClick={props.onHowToPlay}
+          className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
+        >
+          HOW TO PLAY
+        </button>
+      </div>
+      <button
+        type="button"
+        onClick={props.onFreeAccount}
+        className="mt-2 flex items-center gap-2 rounded bg-black px-3 py-2 text-xs font-bold text-white"
+      >
+        ▶ Get Ending World ANDROID APP
+      </button>
+    </div>
+  );
+}
+
+// Pay panel — right under the betting grid: top up the Deposit Amount
+// (test mode only, simulated money).
+function PayPanel({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const [amount, setAmount] = useState("100");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+  const topUp = useMutation({
+    mutationFn: async (amt: number) => await api.topUp({ token, amount: amt }),
+    onSuccess: (res) => {
+      setDone(
+        `Paid ${inr(Number(amount))} into your Deposit Amount (test) — ref ${res.ref}.`,
+      );
+      setError("");
+      queryClient.invalidateQueries({ queryKey: ["wallet"] });
+      queryClient.invalidateQueries({ queryKey: ["state"] });
+      queryClient.invalidateQueries({ queryKey: ["session"] });
+    },
+    onError: (e) => {
+      setError(e instanceof Error ? e.message : String(e));
+      setDone("");
+    },
+  });
+  return (
+    <section
+      aria-label="Pay"
+      className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
+    >
+      <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
+        PAY — TOP UP DEPOSIT (TEST)
+      </h2>
+      <div className="mt-2 flex flex-wrap items-center gap-2">
+        <label htmlFor="pay-amount" className="text-sm">
+          Amount ₹
+        </label>
+        <input
+          id="pay-amount"
+          value={amount}
+          onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))}
+          inputMode="numeric"
+          className="w-28 rounded border border-[var(--border)] px-2 py-1"
+        />
+        <button
+          type="button"
+          disabled={topUp.isPending}
+          onClick={() => {
+            const n = Number(amount);
+            if (!n || n < 50 || n > 50000) {
+              setError("Enter ₹50 – ₹50,000.");
+              return;
+            }
+            topUp.mutate(n);
+          }}
+          className="rounded bg-[var(--accent)] px-4 py-1.5 font-bold text-[var(--accent-ink)] disabled:opacity-50"
+        >
+          Pay {inr(Number(amount) || 0)}
+        </button>
+      </div>
+      <p className="mt-1 text-xs text-[var(--dim)]">
+        Test mode only — simulated money. Deposit Amount is playable but
+        never claimable (min ₹50, max ₹50,000 per top-up).
+      </p>
+      {done && <p className="mt-1 text-sm text-[var(--win)]">{done}</p>}
+      {error && (
+        <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      )}
+    </section>
+  );
+}
+
+// Result Board overlay — digit tiles spin, then settle one game at a
+// time, then "RESULT DECLARED" and auto-close.
+function ResultBoardOverlay(props: {
+  drawId: string;
+  results: { game: string; name: string; finalDigit: number }[];
+  onClose: () => void;
+}) {
+  const [settled, setSettled] = useState<number[]>([]);
+  const [spinning, setSpinning] = useState<number[]>(() =>
+    props.results.map(() => Math.floor(Math.random() * 10)),
+  );
+  useEffect(() => {
+    const spin = setInterval(
+      () =>
+        setSpinning((s) =>
+          s.map((v, i) =>
+            settled.includes(i) ? v : Math.floor(Math.random() * 10),
+          ),
+        ),
+      55,
+    );
+    const timers = props.results.map((_, i) =>
+      setTimeout(() => setSettled((s) => [...s, i]), 1300 + i * 900),
+    );
+    const close = setTimeout(
+      () => props.onClose(),
+      1300 + props.results.length * 900 + 2500,
+    );
+    return () => {
+      clearInterval(spin);
+      timers.forEach(clearTimeout);
+      clearTimeout(close);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  return (
+    <div
+      className="fixed inset-0 z-50 flex items-center justify-center bg-[#0a2e2a]/95 p-4"
+      role="dialog"
+      aria-label="Result board"
+    >
+      <div className="w-full max-w-2xl text-center">
+        <h2 className="font-display text-3xl text-white">RESULT BOARD</h2>
+        <p className="mt-1 text-sm font-bold tracking-widest text-[#2dd4bf]">
+          DRAW TIME: {props.drawId}
+        </p>
+        <div className="mt-4 grid grid-cols-3 gap-3">
+          {props.results.map((r, i) => {
+            const done = settled.includes(i);
+            return (
+              <div
+                key={r.game}
+                className="rounded-lg border-2 border-[#2dd4bf] bg-[#0f766e]/40 px-2 py-3"
+              >
+                <p className="text-xs font-bold tracking-widest text-white/80">
+                  {r.name}
+                </p>
+                <p
+                  className={`font-stencil mx-auto mt-2 flex h-20 w-16 items-center justify-center rounded-md border-2 border-[#2dd4bf] bg-[#0b2422] text-5xl font-bold text-white ${done ? "ew-digit-spin" : ""}`}
+                >
+                  {done ? r.finalDigit : spinning[i]}
+                </p>
+              </div>
+            );
+          })}
+        </div>
+        <p className="mt-4 text-sm font-bold tracking-widest text-white">
+          {settled.length === props.results.length
+            ? "RESULT DECLARED"
+            : "DRAWING…"}
+        </p>
+        <button
+          type="button"
+          onClick={props.onClose}
+          className="mt-3 rounded bg-white px-4 py-2 text-sm font-bold text-slate-900"
+        >
+          Close
+        </button>
+      </div>
+    </div>
+  );
+}
+
+// Result Chart — the last 100 settled results, newest first.
+function ResultChartModal(props: {
+  results: LastResultItem[];
+  onClose: () => void;
+}) {
+  return (
+    <ModalShell label="Result chart">
+      <h2 className="text-lg font-bold">Result Chart — last 100 results</h2>
+      <div className="mt-2 max-h-96 overflow-y-auto">
+        <table className="w-full text-sm">
+          <thead>
+            <tr className="text-left text-[var(--dim)]">
+              <th>Draw</th>
+              <th>Game</th>
+              <th>Digit</th>
+              <th>Entries</th>
+              <th>Pool</th>
+            </tr>
+          </thead>
+          <tbody>
+            {props.results.map((r, i) => (
+              <tr
+                key={r.id}
+                className={i === 0 ? "bg-[var(--surface-2)] font-bold" : ""}
+              >
+                <td className="mono">{dateTimeOf(r.startsAt)}</td>
+                <td>{r.game}</td>
+                <td className="mono">{r.finalDigit ?? "—"}</td>
+                <td className="mono">{r.totalEntries}</td>
+                <td className="mono">{inr(r.totalPool)}</td>
+              </tr>
+            ))}
+          </tbody>
+        </table>
+        {props.results.length === 0 && (
+          <p className="mt-2 text-sm text-[var(--dim)]">
+            No settled results yet.
+          </p>
+        )}
+      </div>
+      <button
+        type="button"
+        onClick={props.onClose}
+        className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)]"
+      >
+        Close
+      </button>
+    </ModalShell>
+  );
+}
+
+function HowToPlayModal(props: { onClose: () => void }) {
+  return (
+    <ModalShell label="How to play">
+      <h2 className="text-lg font-bold">How to play</h2>
+      <div className="mt-2 space-y-2 text-sm text-[var(--dim)]">
+        <p>
+          Draws run every 30 minutes, 09:00 AM – 09:00 PM IST. Betting for a
+          draw opens when the previous draw ends and locks 2 minutes before
+          the draw.
+        </p>
+        <p>
+          Pick a digit 0–9 on any of the three games — 7 SANGAM, 7 CHETAK,
+          7 SUPER. One entry costs ₹10, taken from your Deposit Amount
+          first, then your Winning Amount.
+        </p>
+        <p>
+          The least-picked digit wins 2× per winning entry. Digits with no
+          entries cannot win; ties break on the lowest total stake, then
+          the smallest digit.
+        </p>
+        <p>
+          Deposit Amount is top-ups only (₹50 – ₹50,000 per top-up) and is
+          never claimable. Winning Amount is claimable above ₹150, up to 5
+          claims in 12 hours.
+        </p>
+        <p>
+          Test mode only — no real money, no live UPI payouts, no SMS.
+          OTPs are shown on screen.
+        </p>
+      </div>
+      <button
+        type="button"
+        onClick={props.onClose}
+        className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)]"
+      >
+        Close
+      </button>
+    </ModalShell>
   );
 }
