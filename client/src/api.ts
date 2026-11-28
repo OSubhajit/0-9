@@ -19,9 +19,23 @@ async function callAction<K extends ActionName>(action: K, args: RequestOf<K>): 
   // No credentials:"include": auth is a bearer token in the JSON body /
   // localStorage, not a cookie, so sending credentials only adds a CORS
   // failure mode with no benefit.
-  const response = await fetch(`${API_URL}/api/actions/${String(action)}`, {
-    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
-  });
+  // A fetch() that throws means NO HTTP response arrived at all (network
+  // failure, preflight blocked, or the request turned away at an edge/WAF
+  // before it reached the API). That is a different failure from an HTTP
+  // error, so say so plainly instead of surfacing the bare
+  // "Failed to fetch": on 2026-11-28 live signup failed exactly this way
+  // while GET /health worked — the API was healthy, but Railway's edge
+  // was turning API calls away (see DEPLOYMENT.md, Railway WAF section).
+  let response: Response;
+  try {
+    response = await fetch(`${API_URL}/api/actions/${String(action)}`, {
+      method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
+    });
+  } catch {
+    throw new Error(
+      "Could not reach the game server — no response arrived. Check that the API is running and that its hosting edge is not blocking API calls (Railway: Under Attack Mode must be OFF for an API-only service).",
+    );
+  }
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload?.error || "The request could not be completed.");
   return payload as ResponseOf<K>;
