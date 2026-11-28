@@ -112,18 +112,21 @@ function hashPassword(pw: string): string {
 }
 
 function randomCode(): string {
-  return String(Math.floor(100000 + Math.random() * 900000));
+  // Cryptographically random 6-digit OTP code (test mode: returned in the
+  // response and shown on screen; never sent by SMS in this build).
+  const bytes = new Uint32Array(1);
+  crypto.getRandomValues(bytes);
+  return String(100000 + (bytes[0] % 900000));
 }
 
 function randomRef(prefix: string): string {
-  const rand = Math.random().toString(36).slice(2, 10).toUpperCase();
-  return `${prefix}_test_${Date.now().toString(36).toUpperCase()}${rand}`;
+  return `${prefix}_test_${Date.now().toString(36).toUpperCase()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
 }
 
 function randomToken(prefix: string): string {
-  return `${prefix}_${Date.now().toString(36)}${Math.random()
-    .toString(36)
-    .slice(2, 14)}`;
+  // Session / grant tokens are bearer credentials: use a UUID, not
+  // Math.random(), which is predictable by construction.
+  return `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
 }
 
 type NotificationKind = typeof schema.notifications.$inferInsert.kind;
@@ -405,6 +408,10 @@ async function userForToken(
     .limit(1);
   const session = srows[0];
   if (!session) return null;
+  // Player sessions expire 30 days after creation. Previously they never
+  // expired, so a leaked token was valid forever. Admin sessions have
+  // their own 12h expiry in requireAdmin.
+  if (Date.now() - session.createdAt > 30 * 24 * 60 * 60_000) return null;
   const urows = await db
     .select()
     .from(schema.users)
@@ -2010,10 +2017,12 @@ export const Actions = {
 
       const settledAgg = await db
         .select({
-          rounds: sql<number>`count(*)`,
-          entries: sql<number>`coalesce(sum(${schema.rounds.totalEntries}), 0)`,
-          pool: sql<number>`coalesce(sum(${schema.rounds.totalPool}), 0)`,
-          payout: sql<number>`coalesce(sum(${schema.rounds.payoutTotal}), 0)`,
+          // count(*) and sum() return bigint in PostgreSQL, which pg hands
+          // back as a string; cast to int so the values are JS numbers.
+          rounds: sql<number>`count(*)::int`,
+          entries: sql<number>`coalesce(sum(${schema.rounds.totalEntries}), 0)::int`,
+          pool: sql<number>`coalesce(sum(${schema.rounds.totalPool}), 0)::int`,
+          payout: sql<number>`coalesce(sum(${schema.rounds.payoutTotal}), 0)::int`,
         })
         .from(schema.rounds)
         .where(eq(schema.rounds.status, "settled"));
@@ -2069,7 +2078,7 @@ export const Actions = {
 
       // Total registered users (not capped by the 100-row users list).
       const userCountAgg = await db
-        .select({ c: sql<number>`count(*)` })
+        .select({ c: sql<number>`count(*)::int` })
         .from(schema.users);
       const registeredUsersTotal = userCountAgg[0]?.c ?? allUsers.length;
 

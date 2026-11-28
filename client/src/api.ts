@@ -4,9 +4,23 @@ type RequestOf<K extends ActionName> = (typeof Actions)[K] extends { request: { 
 type ResponseOf<K extends ActionName> = (typeof Actions)[K] extends { response: { _output: infer T } } ? T : never;
 let API_URL = String((import.meta as any).env?.VITE_API_URL ?? "");
 while (API_URL.endsWith("/")) API_URL = API_URL.slice(0, -1);
+// Fail loudly instead of silently calling the same origin: with an empty
+// VITE_API_URL every action used to POST to Vercel itself, 404, and surface
+// only as the generic "The request could not be completed." VITE_API_URL
+// is inlined at build time, so a missing value here means the deployment
+// was built without it and needs a rebuild with it set.
+if (!API_URL) {
+  console.error("VITE_API_URL is not set. Set it to the backend URL (for example https://0-9-production.up.railway.app) and rebuild.");
+}
 async function callAction<K extends ActionName>(action: K, args: RequestOf<K>): Promise<ResponseOf<K>> {
+  if (!API_URL) {
+    throw new Error("The game server address (VITE_API_URL) is not configured in this build. Please tell the site owner to set VITE_API_URL and redeploy.");
+  }
+  // No credentials:"include": auth is a bearer token in the JSON body /
+  // localStorage, not a cookie, so sending credentials only adds a CORS
+  // failure mode with no benefit.
   const response = await fetch(`${API_URL}/api/actions/${String(action)}`, {
-    method: "POST", headers: { "content-type": "application/json" }, credentials: "include", body: JSON.stringify(args),
+    method: "POST", headers: { "content-type": "application/json" }, body: JSON.stringify(args),
   });
   const payload = await response.json().catch(() => ({}));
   if (!response.ok) throw new Error(payload?.error || "The request could not be completed.");

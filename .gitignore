@@ -13,3 +13,5 @@ coverage/
 .turbo/
 .vercel/
 .cache/
+.bun-cache/
+*.tsbuildinfo
