@@ -1,8 +1,14 @@
 import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { QrPanel } from "./qr";
 
 type AdminState = ApiResponse<typeof api, "getAdminState">;
+const GAME_NAMES: Record<string, string> = {
+  sangam: "7 SANGAM",
+  chetak: "7 CHETAK",
+  super: "7 SUPER",
+};
 type HistoryRow = AdminState["history"][number];
 
 function fmtTime(ms: number): string {
@@ -95,36 +101,62 @@ function useCountdown(data: AdminState) {
     const t = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(t);
   }, []);
-  const round = data.round;
-  const phaseEnd = data.phase === "betting" ? round.endsAt : round.resultEndsAt;
-  const phaseStart = data.phase === "betting" ? round.startsAt : round.endsAt;
+  const round = data.games[0]?.round ?? null;
+  const phaseEnd =
+    data.phase === "betting"
+      ? (round?.endsAt ?? 0)
+      : data.phase === "locked"
+        ? (data.drawAt ?? 0)
+        : data.phase === "result"
+          ? (round?.resultEndsAt ?? 0)
+          : data.nextDrawAt;
+  const phaseStart =
+    data.phase === "betting"
+      ? (round?.startsAt ?? phaseEnd)
+      : data.phase === "locked"
+        ? (round?.endsAt ?? phaseEnd)
+        : data.phase === "result"
+          ? (data.drawAt ?? phaseEnd)
+          : phaseEnd;
   const remainingMs = Math.max(0, phaseEnd - (now + offset));
   const totalMs = Math.max(1, phaseEnd - phaseStart);
+  const seconds = Math.ceil(remainingMs / 1000);
   return {
-    seconds: Math.ceil(remainingMs / 1000),
+    seconds,
+    mmss: `${Math.floor(remainingMs / 60000)}:${String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, "0")}`,
     fraction: Math.min(1, Math.max(0, remainingMs / totalMs)),
   };
 }
 
 function Console(props: { token: string; data: AdminState }) {
   const { data } = props;
-  const { seconds, fraction } = useCountdown(data);
-  const round = data.round;
-  const maxCount = Math.max(1, ...round.counts);
+  const { seconds, mmss, fraction } = useCountdown(data);
+  const totalEntries = data.games.reduce(
+    (a, g) => a + (g.round?.totalEntries ?? 0),
+    0,
+  );
+  const totalPool = data.games.reduce(
+    (a, g) => a + (g.round?.totalPool ?? 0),
+    0,
+  );
 
   return (
     <>
-      {/* Live round */}
-      <section aria-label="Live round" className="mt-4">
+      {/* Live draw — one shared draw for all three games */}
+      <section aria-label="Live draw" className="mt-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl font-bold">
-              Round #{round.id}
+              Draw {data.drawId ?? "—"}
             </h1>
             <p className="text-sm text-[var(--dim)]">
               {data.phase === "betting"
                 ? "Betting open — entries are coming in"
-                : "Betting closed — result on display"}
+                : data.phase === "locked"
+                  ? "Betting locked — draw in a moment"
+                  : data.phase === "result"
+                    ? "Draw done — result on display"
+                    : "Draws closed — next draw 09:00 AM IST"}
             </p>
           </div>
           <div className="text-right">
@@ -136,13 +168,16 @@ function Console(props: { token: string; data: AdminState }) {
               }`}
               aria-label={`${seconds} seconds remaining in this phase`}
             >
-              {seconds}
-              <span className="text-2xl">s</span>
+              {data.phase === "closed" ? "—" : mmss}
             </p>
             <p className="mt-1 text-xs text-[var(--dim)]">
               {data.phase === "betting"
-                ? "until betting closes"
-                : "until the next round"}
+                ? "until betting locks (2 min before draw)"
+                : data.phase === "locked"
+                  ? "until the draw"
+                  : data.phase === "result"
+                    ? "until the next draw opens"
+                    : "until draws reopen"}
             </p>
           </div>
         </div>
@@ -161,86 +196,101 @@ function Console(props: { token: string; data: AdminState }) {
           />
         </div>
 
-        <div className="mono mt-4 grid grid-cols-3 gap-2 text-center sm:grid-cols-3">
+        <div className="mono mt-4 grid grid-cols-2 gap-2 text-center sm:grid-cols-2">
           <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">{round.totalEntries}</p>
-            <p className="text-xs text-[var(--dim)]">entries so far</p>
+            <p className="text-2xl font-bold">{totalEntries}</p>
+            <p className="text-xs text-[var(--dim)]">entries so far, all games</p>
           </div>
           <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">₹{round.totalPool}</p>
+            <p className="text-2xl font-bold">₹{totalPool}</p>
             <p className="text-xs text-[var(--dim)]">pool so far (₹10 / entry)</p>
           </div>
-          <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">
-              {round.overrideDigit !== null
-                ? round.overrideDigit
-                : (round.projectedAutoDigit ?? "—")}
-            </p>
-            <p className="text-xs text-[var(--dim)]">
-              {round.overrideDigit !== null
-                ? "swap armed — this digit will win"
-                : "auto winner if betting closed now"}
-            </p>
-          </div>
         </div>
-
-        {/* Digit grid */}
-        <div className="mt-4 grid grid-cols-5 gap-2 lg:grid-cols-10">
-          {round.counts.map((count, d) => {
-            const isProjected =
-              data.phase === "betting" &&
-              round.overrideDigit === null &&
-              round.projectedAutoDigit === d;
-            const isSwapped = round.overrideDigit === d;
-            return (
-              <div
-                key={d}
-                className={`border px-2 py-3 text-center ${
-                  isSwapped
-                    ? "border-[var(--accent)] bg-[var(--surface-2)]"
-                    : isProjected
-                      ? "border-[var(--win)] bg-[var(--surface)]"
-                      : "border-[var(--border)] bg-[var(--surface)]"
-                }`}
-              >
-                <p className="font-display text-3xl font-bold">{d}</p>
-                <div className="mx-auto mt-2 h-1.5 w-full bg-[var(--surface-2)]">
-                  <div
-                    className="h-full bg-[var(--accent)]"
-                    style={{ width: `${(count / maxCount) * 100}%` }}
-                  />
-                </div>
-                <p className="mono mt-2 text-lg font-bold">{count}</p>
-                <p className="text-xs text-[var(--dim)]">
-                  entries · ₹{round.stakes[d] ?? 0}
-                </p>
-                <p className="text-xs text-[var(--dim)]">
-                  {round.playerCounts[d] ?? 0} players ·{" "}
-                  {round.crowdCounts[d] ?? 0} crowd
-                </p>
-                {isSwapped && (
-                  <p className="mt-1 text-xs font-bold text-[var(--accent)]">
-                    SWAP ARMED
-                  </p>
-                )}
-                {isProjected && (
-                  <p className="mt-1 text-xs font-bold text-[var(--win)]">
-                    AUTO WINNER
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <p className="mt-2 text-xs text-[var(--dim)]">
+          Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Same draw ID,
+          timer and results as the Player view.
+        </p>
       </section>
 
-      <SwapPanel
-        token={props.token}
-        roundId={round.id}
-        bettingOpen={data.phase === "betting"}
-        secondsLeft={seconds}
-        armedDigit={round.overrideDigit}
-      />
+      {data.games.map((g) => {
+        const round = g.round;
+        if (!round) return null;
+        const maxCount = Math.max(1, ...round.counts);
+        return (
+          <section key={g.game} aria-label={g.name} className="mt-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display text-xl font-bold">
+                {g.name}{" "}
+                <span className="text-xs font-normal tracking-widest text-[var(--dim)]">
+                  {g.sub}
+                </span>
+              </h2>
+              <span className="mono text-sm text-[var(--dim)]">
+                Draw #{round.id} ·{" "}
+                {round.overrideDigit !== null
+                  ? `swap armed → digit ${round.overrideDigit}`
+                  : `auto winner now: ${round.projectedAutoDigit ?? "—"}`}
+              </span>
+            </div>
+            <div className="mt-4 grid grid-cols-5 gap-2 lg:grid-cols-10">
+              {round.counts.map((count, d) => {
+                const isProjected =
+                  data.phase === "betting" &&
+                  round.overrideDigit === null &&
+                  round.projectedAutoDigit === d;
+                const isSwapped = round.overrideDigit === d;
+                return (
+                  <div
+                    key={d}
+                    className={`border px-2 py-3 text-center ${
+                      isSwapped
+                        ? "border-[var(--accent)] bg-[var(--surface-2)]"
+                        : isProjected
+                          ? "border-[var(--win)] bg-[var(--surface)]"
+                          : "border-[var(--border)] bg-[var(--surface)]"
+                    }`}
+                  >
+                    <p className="font-display text-3xl font-bold">{d}</p>
+                    <div className="mx-auto mt-2 h-1.5 w-full bg-[var(--surface-2)]">
+                      <div
+                        className="h-full bg-[var(--accent)]"
+                        style={{ width: `${(count / maxCount) * 100}%` }}
+                      />
+                    </div>
+                    <p className="mono mt-2 text-lg font-bold">{count}</p>
+                    <p className="text-xs text-[var(--dim)]">
+                      entries · ₹{round.stakes[d] ?? 0}
+                    </p>
+                    <p className="text-xs text-[var(--dim)]">
+                      {round.playerCounts[d] ?? 0} players ·{" "}
+                      {round.crowdCounts[d] ?? 0} crowd
+                    </p>
+                    {isSwapped && (
+                      <p className="mt-1 text-xs font-bold text-[var(--accent)]">
+                        SWAP ARMED
+                      </p>
+                    )}
+                    {isProjected && (
+                      <p className="mt-1 text-xs font-bold text-[var(--win)]">
+                        AUTO WINNER
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <SwapPanel
+              token={props.token}
+              game={g.game}
+              gameName={g.name}
+              roundId={round.id}
+              bettingOpen={data.phase === "betting"}
+              secondsLeft={seconds}
+              armedDigit={round.overrideDigit}
+            />
+          </section>
+        );
+      })}
 
       {data.lastResult && <LastResult row={data.lastResult} />}
 
@@ -265,6 +315,8 @@ function Console(props: { token: string; data: AdminState }) {
       <AdminLastResultsSection data={data} />
 
       <UsersSection token={props.token} data={data} />
+
+      <AdminQrSection token={props.token} />
 
       <BroadcastPanel token={props.token} data={data} />
 
@@ -311,7 +363,7 @@ function Console(props: { token: string; data: AdminState }) {
         <h2 className="font-display text-lg font-bold">Round history</h2>
         {data.history.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--dim)]">
-            No settled rounds yet — the first result lands about 20 seconds
+            No settled draws yet — the first result lands at the next 30-minute draw
             after the round opens.
           </p>
         ) : (
@@ -374,6 +426,11 @@ function UsersSection(props: { token: string; data: AdminState }) {
   const [bulkLimit, setBulkLimit] = useState("10");
   const [bulkError, setBulkError] = useState("");
   const [bulkDone, setBulkDone] = useState("");
+  const [bulkAdjustMode, setBulkAdjustMode] = useState<"add" | "set">("add");
+  const [bulkAdjustAmount, setBulkAdjustAmount] = useState("500");
+  const [bulkAdjustNote, setBulkAdjustNote] = useState("");
+  const [bulkAdjustError, setBulkAdjustError] = useState("");
+  const [bulkAdjustDone, setBulkAdjustDone] = useState("");
 
   const q = query.trim().toLowerCase();
   const filtered = q
@@ -405,6 +462,35 @@ function UsersSection(props: { token: string; data: AdminState }) {
     });
     setBulkDone("");
   };
+
+  const adjustBulk = useMutation({
+    mutationFn: async () =>
+      await api.adjustBalance({
+        token: props.token,
+        userIds: checkedIds,
+        mode: bulkAdjustMode,
+        amount: Number(bulkAdjustAmount),
+        note: bulkAdjustNote.trim(),
+      }),
+    onSuccess: (res) => {
+      setBulkAdjustDone(
+        bulkAdjustMode === "add"
+          ? `Added ₹${res.amount} to the Deposit Amount of ${res.updated} selected user${res.updated === 1 ? "" : "s"}. Each edit is in the adjustment history below.`
+          : `Set the Deposit Amount to ₹${res.amount} for ${res.updated} selected user${res.updated === 1 ? "" : "s"}. Each edit is in the adjustment history below.`,
+      );
+      setBulkAdjustError("");
+      setCheckedIds([]);
+      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    },
+    onError: (e) => {
+      setBulkAdjustError(
+        e instanceof Error
+          ? e.message
+          : "The balance adjustment could not be saved.",
+      );
+      setBulkAdjustDone("");
+    },
+  });
 
   const setLimit = useMutation({
     mutationFn: async () =>
@@ -556,6 +642,157 @@ function UsersSection(props: { token: string; data: AdminState }) {
           <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
             {bulkError}
           </p>
+        )}
+      </div>
+
+      {/* Bulk Deposit Amount adjustment for the ticked users */}
+      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
+        <p className="text-sm font-bold">
+          Deposit Amount — add / set for{" "}
+          {checkedIds.length === 0
+            ? "ticked users in the table"
+            : `${checkedIds.length} selected user${checkedIds.length === 1 ? "" : "s"}`}
+        </p>
+        <p className="mt-1 text-xs text-[var(--dim)]">
+          Only the Deposit Amount can be changed here — Winning Amount is
+          never edited directly (wins only come from game payouts). Every
+          edit is recorded in the adjustment history below and in each
+          player&apos;s wallet statement, and the player is notified.
+        </p>
+        <form
+          className="mt-2 flex flex-wrap items-end gap-2"
+          onSubmit={(e) => {
+            e.preventDefault();
+            if (checkedIds.length === 0) {
+              setBulkAdjustError(
+                "Tick at least one user in the table first, then adjust their Deposit Amount.",
+              );
+              setBulkAdjustDone("");
+              return;
+            }
+            const n = Number(bulkAdjustAmount);
+            if (
+              !Number.isInteger(n) ||
+              n < (bulkAdjustMode === "add" ? 1 : 0) ||
+              n > 50000
+            ) {
+              setBulkAdjustError(
+                bulkAdjustMode === "add"
+                  ? "Enter a whole-number amount between ₹1 and ₹50,000 to add."
+                  : "Enter a whole-number amount between ₹0 and ₹50,000 to set.",
+              );
+              setBulkAdjustDone("");
+              return;
+            }
+            adjustBulk.mutate();
+          }}
+        >
+          <div>
+            <label
+              htmlFor="bulk-adjust-mode"
+              className="block text-xs text-[var(--dim)]"
+            >
+              Action
+            </label>
+            <select
+              id="bulk-adjust-mode"
+              value={bulkAdjustMode}
+              onChange={(e) =>
+                setBulkAdjustMode(e.target.value as "add" | "set")
+              }
+              className="mt-1 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+            >
+              <option value="add">Add ₹ to Deposit</option>
+              <option value="set">Set Deposit to ₹</option>
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="bulk-adjust-amount"
+              className="block text-xs text-[var(--dim)]"
+            >
+              Amount ₹ (max ₹50,000)
+            </label>
+            <input
+              id="bulk-adjust-amount"
+              name="amount"
+              type="number"
+              inputMode="numeric"
+              value={bulkAdjustAmount}
+              onChange={(e) => setBulkAdjustAmount(e.target.value)}
+              className="mono mt-1 w-32 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+            />
+          </div>
+          <div className="min-w-48 flex-1">
+            <label
+              htmlFor="bulk-adjust-note"
+              className="block text-xs text-[var(--dim)]"
+            >
+              Note (optional, shown to the player)
+            </label>
+            <input
+              id="bulk-adjust-note"
+              name="note"
+              value={bulkAdjustNote}
+              onChange={(e) => setBulkAdjustNote(e.target.value)}
+              placeholder="e.g. Test credit"
+              className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+            />
+          </div>
+          <button
+            type="submit"
+            disabled={adjustBulk.isPending || checkedIds.length === 0}
+            className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
+          >
+            {adjustBulk.isPending
+              ? "Saving…"
+              : bulkAdjustMode === "add"
+                ? `Add to ${checkedIds.length} selected`
+                : `Set for ${checkedIds.length} selected`}
+          </button>
+        </form>
+        {bulkAdjustDone && (
+          <p role="status" className="mt-2 text-sm text-[var(--win)]">
+            {bulkAdjustDone}
+          </p>
+        )}
+        {bulkAdjustError && (
+          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+            {bulkAdjustError}
+          </p>
+        )}
+      </div>
+
+      {/* Adjustment audit history */}
+      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
+        <p className="text-sm font-bold">
+          Balance adjustment history — latest {data.balanceAdjustments.length}
+        </p>
+        {data.balanceAdjustments.length === 0 ? (
+          <p className="mt-1 text-sm text-[var(--dim)]">
+            No admin balance adjustments yet. Adds and sets made here, in a
+            user profile, or by an admin QR send will appear here with the
+            previous and new Deposit Amount.
+          </p>
+        ) : (
+          <ul className="mono mt-2 divide-y divide-[var(--border)] text-sm">
+            {data.balanceAdjustments.map((a) => (
+              <li
+                key={a.id}
+                className="flex flex-wrap justify-between gap-2 py-1.5"
+              >
+                <span>
+                  {a.mode === "add" ? "Added" : "Set"} ₹{a.amount} ·{" "}
+                  {a.name || a.phone} ({a.phone})
+                  {a.note ? ` · “${a.note}”` : ""}
+                </span>
+                <span className="text-right">
+                  Deposit ₹{a.previousDeposit} → ₹{a.newDeposit} ·{" "}
+                  {fmtDateTime(a.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
         )}
       </div>
 
@@ -782,6 +1019,15 @@ function UserDetail(props: {
               claimLimitUpdatedAt={detail.data.user.claimLimitUpdatedAt}
               history={detail.data.claimLimitHistory}
               recentClaims={detail.data.recentClaims}
+            />
+
+            <BalanceAdjustPanel
+              key={`bal-${detail.data.user.id}`}
+              token={props.token}
+              userId={detail.data.user.id}
+              userName={detail.data.user.name || detail.data.user.phone}
+              depositBalance={detail.data.user.depositBalance}
+              history={detail.data.balanceAdjustHistory}
             />
 
             <h4 className="font-display mt-5 font-bold">Recent bets</h4>
@@ -1032,12 +1278,229 @@ function ClaimLimitPanel(props: {
   );
 }
 
+// Per-user Deposit Amount add/set (admin only). Winning Amount is
+// never editable here — it only ever grows from game payouts.
+function BalanceAdjustPanel(props: {
+  token: string;
+  userId: number;
+  userName: string;
+  depositBalance: number;
+  history: ClaimDetail["balanceAdjustHistory"];
+}) {
+  const queryClient = useQueryClient();
+  const [mode, setMode] = useState<"add" | "set">("add");
+  const [amountInput, setAmountInput] = useState("500");
+  const [note, setNote] = useState("");
+  const [error, setError] = useState("");
+  const [done, setDone] = useState("");
+
+  const save = useMutation({
+    mutationFn: async () =>
+      await api.adjustBalance({
+        token: props.token,
+        userIds: [props.userId],
+        mode,
+        amount: Number(amountInput),
+        note: note.trim(),
+      }),
+    onSuccess: (res) => {
+      const a = res.adjustments[0];
+      setDone(
+        a
+          ? mode === "add"
+            ? `Added ₹${res.amount} to ${props.userName}'s Deposit Amount — now ₹${a.newDeposit} (was ₹${a.previousDeposit}).`
+            : `Set ${props.userName}'s Deposit Amount to ₹${a.newDeposit} (was ₹${a.previousDeposit}).`
+          : "Saved.",
+      );
+      setError("");
+      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+      queryClient.invalidateQueries({ queryKey: ["user-detail"] });
+    },
+    onError: (e) => {
+      setError(
+        e instanceof Error
+          ? e.message
+          : "The balance adjustment could not be saved.",
+      );
+      setDone("");
+    },
+  });
+
+  return (
+    <div className="mt-5 border border-[var(--accent)] bg-[var(--surface)] px-3 py-3">
+      <h4 className="font-display font-bold">
+        Deposit Amount — add / set (admin only)
+      </h4>
+      <p className="mt-1 text-sm text-[var(--dim)]">
+        Current Deposit Amount:{" "}
+        <span className="mono font-bold">₹{props.depositBalance}</span>.
+        Winning Amount is never edited directly. Every edit is recorded
+        below and in the player&apos;s wallet statement, and the player is
+        notified.
+      </p>
+      <form
+        className="mt-3 flex flex-wrap items-end gap-2"
+        onSubmit={(e) => {
+          e.preventDefault();
+          const n = Number(amountInput);
+          if (
+            !Number.isInteger(n) ||
+            n < (mode === "add" ? 1 : 0) ||
+            n > 50000
+          ) {
+            setError(
+              mode === "add"
+                ? "Enter a whole-number amount between ₹1 and ₹50,000 to add."
+                : "Enter a whole-number amount between ₹0 and ₹50,000 to set.",
+            );
+            setDone("");
+            return;
+          }
+          save.mutate();
+        }}
+      >
+        <div>
+          <label
+            htmlFor="detail-adjust-mode"
+            className="block text-xs text-[var(--dim)]"
+          >
+            Action
+          </label>
+          <select
+            id="detail-adjust-mode"
+            value={mode}
+            onChange={(e) => setMode(e.target.value as "add" | "set")}
+            className="mt-1 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          >
+            <option value="add">Add ₹ to Deposit</option>
+            <option value="set">Set Deposit to ₹</option>
+          </select>
+        </div>
+        <div>
+          <label
+            htmlFor="detail-adjust-amount"
+            className="block text-xs text-[var(--dim)]"
+          >
+            Amount ₹ (max ₹50,000)
+          </label>
+          <input
+            id="detail-adjust-amount"
+            name="amount"
+            type="number"
+            inputMode="numeric"
+            value={amountInput}
+            onChange={(e) => setAmountInput(e.target.value)}
+            className="mono mt-1 w-32 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+        </div>
+        <div className="min-w-48 flex-1">
+          <label
+            htmlFor="detail-adjust-note"
+            className="block text-xs text-[var(--dim)]"
+          >
+            Note (optional, shown to the player)
+          </label>
+          <input
+            id="detail-adjust-note"
+            name="note"
+            value={note}
+            onChange={(e) => setNote(e.target.value)}
+            placeholder="e.g. Test credit"
+            className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
+          />
+        </div>
+        <button
+          type="submit"
+          disabled={save.isPending}
+          className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
+        >
+          {save.isPending ? "Saving…" : "Save adjustment"}
+        </button>
+      </form>
+      {done && (
+        <p role="status" className="mt-2 text-sm text-[var(--win)]">
+          {done}
+        </p>
+      )}
+      {error && (
+        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
+          {error}
+        </p>
+      )}
+      {props.history.length > 0 && (
+        <>
+          <h5 className="font-display mt-4 text-sm font-bold">
+            Adjustment history
+          </h5>
+          <ul className="mono mt-1 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
+            {props.history.map((h) => (
+              <li key={h.id} className="flex justify-between gap-2 px-3 py-1.5">
+                <span>
+                  {h.mode === "add" ? "Added" : "Set"} ₹{h.amount} · Deposit
+                  ₹{h.previousDeposit} → ₹{h.newDeposit}
+                  {h.note ? ` · “${h.note}”` : ""}
+                </span>
+                <span className="text-xs text-[var(--dim)]">
+                  {fmtDateTime(h.createdAt)}
+                </span>
+              </li>
+            ))}
+          </ul>
+        </>
+      )}
+    </div>
+  );
+}
+
 function DetailField(props: { label: string; value: string }) {
   return (
     <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
       <dt className="text-xs text-[var(--dim)]">{props.label}</dt>
       <dd className="mt-0.5 font-bold break-all">{props.value}</dd>
     </div>
+  );
+}
+
+// Admin QR (test mode): the admin's own receive QR plus a scanner to
+// send test money to a player. An admin send has no admin wallet to
+// debit — it credits the player's Deposit Amount and is logged as an
+// admin balance adjustment, exactly like an Add from the Users section.
+function AdminQrSection(props: { token: string }) {
+  const queryClient = useQueryClient();
+  const code = useQuery({
+    queryKey: ["admin-pay-code", props.token],
+    queryFn: () => api.getAdminPayCode({ token: props.token }),
+    refetchInterval: 30000,
+  });
+  return (
+    <>
+      <QrPanel
+        heading="QR — admin receive & send (test mode)"
+        payString={code.data?.payString ?? null}
+        identifier={code.data?.identifier ?? ""}
+        receiveHint="This is the admin's receive code. A player who scans it sends test money to the admin's player wallet."
+        sendFromNote=", credited to the player's Deposit Amount (no admin wallet is debited)"
+        sendFn={async (args) => {
+          const res = await api.adminQrSend({ token: props.token, ...args });
+          return {
+            recipientName: res.recipientName,
+            recipientPhone: res.recipientPhone,
+            amount: res.amount,
+            ref: res.ref,
+          };
+        }}
+        onSent={() =>
+          queryClient.invalidateQueries({ queryKey: ["admin-state"] })
+        }
+      />
+      {code.data && !code.data.hasPlayerAccount && (
+        <p className="mt-2 text-sm text-[var(--danger)]">
+          The admin number has no player wallet yet, so this receive code
+          cannot take money until the admin number has opened the Player
+          Side once (that creates its player account).
+        </p>
+      )}
+    </>
   );
 }
 
@@ -1204,7 +1667,7 @@ function LiveStatisticsSection(props: { data: AdminState }) {
         </div>
       </div>
 
-      <h3 className="font-display mt-5 font-bold">Per-digit counts — current round #{props.data.round.id}</h3>
+      <h3 className="font-display mt-5 font-bold">Per-digit counts — current draw {props.data.drawId ?? "—"}</h3>
       <div className="mt-2 grid grid-cols-5 gap-2 lg:grid-cols-10">
         {s.currentDigitCounts.map((count, d) => (
           <div key={d} className="border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-center">
@@ -1269,14 +1732,15 @@ function AdminLastResultsSection(props: { data: AdminState }) {
 
       {results.length === 0 ? (
         <p className="mt-3 text-sm text-[var(--dim)]">
-          No results yet — the first result lands about 20 seconds after the first round opens.
+          No results yet — the first result lands at the next 30-minute draw (09:00 AM – 09:00 PM IST).
         </p>
       ) : (
         <div className="mt-3 overflow-x-auto border border-[var(--border)]">
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="bg-[var(--surface)] text-[var(--dim)]">
               <tr>
-                <th className="px-3 py-2 font-medium">Round</th>
+                <th className="px-3 py-2 font-medium">Game</th>
+                <th className="px-3 py-2 font-medium">Draw</th>
                 <th className="px-3 py-2 font-medium">Winning digit</th>
                 <th className="px-3 py-2 text-right font-medium">Entries</th>
                 <th className="px-3 py-2 text-right font-medium">Pool</th>
@@ -1288,6 +1752,7 @@ function AdminLastResultsSection(props: { data: AdminState }) {
             <tbody>
               {results.map((r) => (
                 <tr key={r.id} className="border-t border-[var(--border)]">
+                  <td className="px-3 py-2 font-bold">{GAME_NAMES[r.game] ?? r.game}</td>
                   <td className="mono px-3 py-2 font-bold">#{r.id}</td>
                   <td className="px-3 py-2">
                     <span className="font-display inline-flex h-9 w-9 items-center justify-center border border-[var(--win)] bg-[var(--surface)] text-xl font-bold text-[var(--win)]">
@@ -1414,6 +1879,8 @@ function HistoryItem(props: { row: HistoryRow }) {
 
 function SwapPanel(props: {
   token: string;
+  game: "sangam" | "chetak" | "super";
+  gameName: string;
   roundId: number;
   bettingOpen: boolean;
   secondsLeft: number;
@@ -1429,10 +1896,10 @@ function SwapPanel(props: {
 
   const swap = useMutation({
     mutationFn: async () =>
-      await api.setOverride({ token: props.token, digit }),
+      await api.setOverride({ token: props.token, game: props.game, digit }),
     onSuccess: (res) => {
       setDone(
-        `Swap armed for round #${res.roundId}: the result will be digit ${res.digit}. Recorded in the swap log below.`,
+        `Swap armed for ${props.gameName} draw #${res.roundId}: the result will be digit ${res.digit}. Recorded in the swap log below.`,
       );
       setError("");
       invalidate();
@@ -1448,10 +1915,10 @@ function SwapPanel(props: {
   });
 
   const clear = useMutation({
-    mutationFn: async () => await api.clearOverride({ token: props.token }),
+    mutationFn: async () => await api.clearOverride({ token: props.token, game: props.game }),
     onSuccess: (res) => {
       setDone(
-        `Swap removed from round #${res.roundId} — the auto result will apply.`,
+        `Swap removed from ${props.gameName} draw #${res.roundId} — the auto result will apply.`,
       );
       setError("");
       invalidate();
@@ -1467,10 +1934,10 @@ function SwapPanel(props: {
       aria-label="Result swap panel"
       className="mt-6 border border-[var(--accent)] bg-[var(--surface)] px-4 py-4"
     >
-      <h2 className="font-display text-lg font-bold">Result swap</h2>
+      <h2 className="font-display text-lg font-bold">Result swap — {props.gameName}</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Swap this round's result to any digit — only inside the 20s betting
-        window
+        Swap this game's result to any digit — only inside the betting
+        window, up to 2 minutes before the draw
         {props.bettingOpen
           ? ` (${props.secondsLeft}s left)`
           : " (window closed right now)"}
@@ -1478,7 +1945,7 @@ function SwapPanel(props: {
         digit by entry count wins and pays 2× per winning entry.
       </p>
       <p className="mono mt-2 text-sm">
-        Round #{props.roundId} ·{" "}
+        Draw #{props.roundId} ·{" "}
         {props.armedDigit !== null
           ? `swap armed → digit ${props.armedDigit}`
           : "no swap armed — auto logic will apply"}
@@ -1489,7 +1956,7 @@ function SwapPanel(props: {
           e.preventDefault();
           if (!props.bettingOpen) {
             setError(
-              "Betting window is closed — swaps are only allowed inside the 20s window. Wait for the next round.",
+              "Betting window is closed — swaps are only allowed inside the betting window, up to 2 minutes before the draw. Wait for the next draw.",
             );
             setDone("");
             return;

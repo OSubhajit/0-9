@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { QrPanel } from "./qr";
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -15,6 +16,11 @@ const TOKEN_KEY = "ng-unified-token";
 // visit still requires the login/signup popup after the Terms popup.
 const VISITED_KEY = "ng-unified-visited";
 const BET = 10;
+const GAME_NAMES: Record<string, string> = {
+  sangam: "7 SANGAM",
+  chetak: "7 CHETAK",
+  super: "7 SUPER",
+};
 
 function inr(n: number): string {
   return `₹${n.toLocaleString("en-IN")}`;
@@ -149,18 +155,39 @@ export function PlayerApp(props: {
   };
 
   const data = state.data;
-  const round = data?.round;
+  // One shared draw slot for all three games: same draw ID, same timer,
+  // same phase. The first game's round carries the shared times.
   const phase = data?.phase ?? "betting";
-  const msLeft = round ? Math.max(0, round.endsAt - serverNow) : 0;
-  const resultMsLeft = round ? Math.max(0, round.resultEndsAt - serverNow) : 0;
-  const secondsLeft = Math.ceil(msLeft / 1000);
-  const betProgress = Math.min(1, Math.max(0, msLeft / 20000));
-
-  const lastResult =
-    data && round && data.lastResult && data.lastResult.id === round.id
-      ? data.lastResult
-      : data?.lastResult ?? null;
-  const showingResult = phase === "result" && lastResult;
+  const firstRound = data?.games[0]?.round ?? null;
+  const phaseEndMs =
+    phase === "betting"
+      ? (firstRound?.endsAt ?? 0)
+      : phase === "locked"
+        ? (data?.drawAt ?? 0)
+        : phase === "result"
+          ? (firstRound?.resultEndsAt ?? 0)
+          : (data?.nextDrawAt ?? 0);
+  const msLeft = Math.max(0, phaseEndMs - serverNow);
+  const mmss = `${Math.floor(msLeft / 60000)}:${String(Math.floor((msLeft % 60000) / 1000)).padStart(2, "0")}`;
+  const betProgress =
+    phase === "betting" && firstRound
+      ? Math.min(1, Math.max(0, msLeft / (25 * 60 * 1000)))
+      : phase === "locked"
+        ? 1
+        : phase === "result" && firstRound
+          ? Math.min(1, Math.max(0, msLeft / (3 * 60 * 1000)))
+          : 0;
+  const totalEntries = (data?.games ?? []).reduce(
+    (a, g) => a + (g.round?.totalEntries ?? 0),
+    0,
+  );
+  const totalPool = (data?.games ?? []).reduce(
+    (a, g) => a + (g.round?.totalPool ?? 0),
+    0,
+  );
+  const allMyEntries = (data?.games ?? []).flatMap((g) =>
+    g.myEntries.map((m) => ({ ...m, game: g.game, name: g.name })),
+  );
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
@@ -282,46 +309,46 @@ export function PlayerApp(props: {
 
             {tab === "dashboard" && (
               <>
-                {/* Round hero */}
+                {/* Draw hero — one shared draw for all three games */}
                 <section
-                  aria-label="Live round"
+                  aria-label="Live draw"
                   className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
                 >
                   <div className="flex items-end justify-between gap-3">
                     <div>
                       <p className="text-[11px] tracking-widest text-[var(--dim)]">
-                        ROUND <span className="mono">#{round?.id ?? "—"}</span>
+                        DRAW{" "}
+                        <span className="mono">
+                          {data?.drawId ?? "—"}
+                        </span>
                       </p>
                       <p className="mono text-6xl leading-none font-bold">
-                        {phase === "betting" ? (
-                          <>
-                            {secondsLeft}
-                            <span className="text-2xl text-[var(--dim)]">s</span>
-                          </>
+                        {phase === "closed" ? (
+                          <span className="text-2xl">CLOSED</span>
                         ) : (
-                          <span className="text-[var(--win)]">
-                            {lastResult?.finalDigit ?? "–"}
-                          </span>
+                          mmss
                         )}
                       </p>
                       <p className="mt-1 text-sm text-[var(--dim)]">
                         {phase === "betting"
                           ? "Betting open — least-picked digit wins 2×"
-                          : `Result — next round in ${Math.ceil(resultMsLeft / 1000)}s`}
+                          : phase === "locked"
+                            ? "Betting locked — draw in a moment"
+                            : phase === "result"
+                              ? "Result showing — next draw opens shortly"
+                              : `Draws closed — next draw ${data?.nextDrawAt ? dateTimeOf(data.nextDrawAt) : ""}`}
                       </p>
                     </div>
                     <div className="text-right">
                       <p className="text-[11px] tracking-widest text-[var(--dim)]">
                         ENTRIES
                       </p>
-                      <p className="mono text-xl font-bold">
-                        {round?.totalEntries ?? 0}
-                      </p>
+                      <p className="mono text-xl font-bold">{totalEntries}</p>
                       <p className="text-[11px] tracking-widest text-[var(--dim)]">
                         POOL
                       </p>
                       <p className="mono text-xl font-bold text-[var(--accent)]">
-                        {inr(round?.totalPool ?? 0)}
+                        {inr(totalPool)}
                       </p>
                     </div>
                   </div>
@@ -329,64 +356,86 @@ export function PlayerApp(props: {
                   <div
                     className="mt-3 h-2 w-full bg-[var(--surface-2)]"
                     role="progressbar"
-                    aria-label="Time left in this round"
+                    aria-label="Time left in this phase"
                     aria-valuemin={0}
-                    aria-valuemax={phase === "betting" ? 20 : 3}
-                    aria-valuenow={
-                      phase === "betting"
-                        ? secondsLeft
-                        : Math.ceil(resultMsLeft / 1000)
-                    }
+                    aria-valuemax={100}
+                    aria-valuenow={Math.round(betProgress * 100)}
                   >
                     <div
-                      className={`h-full ${phase === "betting" ? "bg-[var(--accent)]" : "bg-[var(--win)]"}`}
-                      style={{
-                        width: `${
-                          phase === "betting"
-                            ? betProgress * 100
-                            : (resultMsLeft / 3000) * 100
-                        }%`,
-                      }}
+                      className={`h-full ${phase === "result" ? "bg-[var(--win)]" : "bg-[var(--accent)]"}`}
+                      style={{ width: `${betProgress * 100}%` }}
                     />
                   </div>
-
-                  {showingResult && lastResult && (
-                    <ResultBanner result={lastResult} />
-                  )}
+                  <p className="mt-2 text-xs text-[var(--dim)]">
+                    Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Betting
+                    locks 2 minutes before each draw.
+                  </p>
                 </section>
 
-                <DigitGrid
-                  token={token}
-                  loggedIn={!!user}
-                  counts={round?.counts ?? new Array(10).fill(0)}
-                  stakes={round?.stakes ?? new Array(10).fill(0)}
-                  myEntries={data?.myEntries ?? []}
-                  bettingOpen={phase === "betting"}
-                  balance={data?.myBalance ?? null}
-                />
+                {/* One betting grid per game, all for the same draw */}
+                {(data?.games ?? []).map((g) => (
+                  <section
+                    key={g.game}
+                    aria-label={g.name}
+                    className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
+                  >
+                    <div className="flex items-baseline justify-between gap-2">
+                      <h2 className="text-base font-bold">
+                        {g.name}{" "}
+                        <span className="text-xs font-normal tracking-widest text-[var(--dim)]">
+                          {g.sub}
+                        </span>
+                      </h2>
+                      <span className="mono text-xs text-[var(--dim)]">
+                        Draw #{g.round?.id ?? "—"}
+                      </span>
+                    </div>
+                    {phase === "result" && g.lastResult ? (
+                      <ResultBanner result={g.lastResult} />
+                    ) : g.lastResult ? (
+                      <p className="mt-1 text-xs text-[var(--dim)]">
+                        Last draw: winning digit{" "}
+                        <span className="mono font-bold text-[var(--win)]">
+                          {g.lastResult.finalDigit}
+                        </span>
+                      </p>
+                    ) : null}
+                    <DigitGrid
+                      token={token}
+                      loggedIn={!!user}
+                      game={g.game}
+                      gameName={g.name}
+                      counts={g.round?.counts ?? new Array(10).fill(0)}
+                      stakes={g.round?.stakes ?? new Array(10).fill(0)}
+                      myEntries={g.myEntries}
+                      bettingOpen={phase === "betting"}
+                      balance={data?.myBalance ?? null}
+                    />
+                  </section>
+                ))}
 
-                {/* My picks this round */}
+                {/* My picks this draw */}
                 <section
-                  aria-label="My picks this round"
+                  aria-label="My picks this draw"
                   className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
                 >
                   <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
-                    MY PICKS — ROUND #{round?.id ?? "—"}
+                    MY PICKS — DRAW {data?.drawId ?? "—"}
                   </h2>
-                  {!data || data.myEntries.length === 0 ? (
+                  {!data || allMyEntries.length === 0 ? (
                     <p className="mt-1 text-sm text-[var(--dim)]">
-                      You have no entries in this round yet. Tap a digit above
+                      You have no entries in this draw yet. Tap a digit above
                       to buy an entry for {inr(BET)}.
                     </p>
                   ) : (
                     <ul className="mt-2 space-y-1">
-                      {data.myEntries.map((m) => (
+                      {allMyEntries.map((m) => (
                         <li
-                          key={m.digit}
+                          key={`${m.game}-${m.digit}`}
                           className="flex items-center justify-between gap-2 text-sm"
                         >
                           <span>
-                            Digit{" "}
+                            {m.name} — Digit{" "}
                             <span className="mono text-base font-bold">
                               {m.digit}
                             </span>
@@ -1481,11 +1530,12 @@ function AboutPanel(props: {
       >
         <h2 className="text-base font-bold">About Number Game 0–9</h2>
         <p className="mt-1 text-sm text-[var(--dim)]">
-          Number Game 0–9 is a fast numbers game. Every round, players buy
-          entries on digits from 0 to 9. When the round closes, the digit
-          with the fewest entries wins — so the winning move is to pick the
-          digit everyone else is ignoring. Every entry on the winning digit
-          is paid back at 2× into the player's Winning Amount.
+          Number Game 0–9 is a numbers game with three games — 7 SANGAM,
+          7 CHETAK and 7 SUPER. Every draw, players buy entries on digits
+          from 0 to 9 in any game. When the draw closes, the digit with
+          the fewest entries wins in each game — so the winning move is to
+          pick the digit everyone else is ignoring. Every entry on the
+          winning digit is paid back at 2× into the player's Winning Amount.
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
           This build is a test-mode demo: all money is simulated, top-ups and
@@ -1505,7 +1555,7 @@ function AboutPanel(props: {
             On the Dashboard, tap a digit to buy one entry for {inr(BET)}.
             Tap again for another entry, and play as many digits as you like.
           </li>
-          <li>Betting stays open for 20 seconds, then the result shows for 3 seconds.</li>
+          <li>Draws happen every 30 minutes, 09:00 AM – 09:00 PM IST. Betting locks 2 minutes before each draw, and the result shows for 3 minutes after the draw.</li>
           <li>If your digit wins, 2× per entry lands in your Winning Amount instantly.</li>
           <li>Claim your Winning Amount to your UPI ID from Wallet — claims open above ₹150, up to your claim limit in 12 hours (5 by default — the exact limit for your account is shown in Wallet).</li>
         </ol>
@@ -1517,13 +1567,13 @@ function AboutPanel(props: {
       >
         <h2 className="font-bold text-[var(--text)]">Rules</h2>
         <ul className="mt-1 list-disc space-y-1 pl-5">
-          <li>Each round: 20 seconds of betting, then the result shows for 3 seconds.</li>
+          <li>Each draw: 25 minutes of betting, 2 minutes locked, then the result shows for 3 minutes. Draws run 09:00 AM – 09:00 PM IST only.</li>
           <li>One entry costs {inr(BET)}. Stakes are taken from your Deposit Amount first, then from your Winning Amount. You can buy entries on as many digits as you like, more than once.</li>
           <li>The digit with the fewest entries wins. Digits with no entries can't win. Ties: lowest total staked, then smallest digit.</li>
           <li>Every entry on the winning digit gets 2× back into your Winning Amount, instantly.</li>
           <li>Your money is split in two: Deposit Amount (from deposits — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
           <li>Claims: your Winning Amount must be more than ₹150, and you can claim at most 5 times in any 12 hours.</li>
-          <li>A simulated crowd also plays each round, so the counts are a real contest even when you play alone.</li>
+          <li>A simulated crowd also plays each draw, so the counts are a real contest even when you play alone.</li>
         </ul>
       </section>
 
@@ -1590,7 +1640,9 @@ function RoundRow({ r, loggedIn }: { r: RoundSummary; loggedIn: boolean }) {
   return (
     <li className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
       <div className="flex items-center justify-between gap-2">
-        <p className="mono text-sm font-bold">Round #{r.id}</p>
+        <p className="mono text-sm font-bold">
+          {GAME_NAMES[r.game] ?? r.game} · Draw #{r.id}
+        </p>
         <p className="text-sm">
           Result{" "}
           <span className="mono text-lg font-bold text-[var(--win)]">
@@ -1636,7 +1688,7 @@ function LastResultRow({
       <div className="flex items-start justify-between gap-3">
         <div className="min-w-0">
           <p className="mono text-sm font-bold">
-            Round #{r.id}
+            Draw #{r.id}
             <span className="ml-2 text-xs font-normal text-[var(--dim)]">
               {dateTimeOf(resultTime)} · {timeOf(resultTime)}
             </span>
@@ -1733,8 +1785,7 @@ function LastResultsSection(props: {
         </p>
       ) : count === 0 ? (
         <p className="mt-2 border border-[var(--border)] bg-[var(--surface)] px-3 py-3 text-sm text-[var(--dim)]">
-          No settled rounds yet — the first result lands when this round's 20
-          seconds run out. Results will appear here, newest first.
+          No settled draws yet — the first result lands at the next 30-minute draw (09:00 AM – 09:00 PM IST). Results will appear here, newest first.
         </p>
       ) : (
         <>
@@ -1759,6 +1810,8 @@ function LastResultsSection(props: {
 function DigitGrid(props: {
   token: string;
   loggedIn: boolean;
+  game: "sangam" | "chetak" | "super";
+  gameName: string;
   counts: number[];
   stakes: number[];
   myEntries: { digit: number; entries: number; stake: number }[];
@@ -1770,10 +1823,10 @@ function DigitGrid(props: {
   const [notice, setNotice] = useState("");
   const bet = useMutation({
     mutationFn: async (digit: number) =>
-      await api.placeBet({ token: props.token, digit }),
+      await api.placeBet({ token: props.token, game: props.game, digit }),
     onSuccess: (_res, digit) => {
       setError("");
-      setNotice(`Entry bought on digit ${digit} for ${inr(BET)}.`);
+      setNotice(`Entry bought on digit ${digit} in ${props.gameName} for ${inr(BET)}.`);
       queryClient.invalidateQueries({ queryKey: ["state"] });
       queryClient.invalidateQueries({ queryKey: ["wallet"] });
     },
@@ -1837,7 +1890,7 @@ function DigitGrid(props: {
         Tap a digit to buy one entry for {inr(BET)}. Tap again for another
         entry on the same digit. Stakes are taken from your Deposit Amount
         first, then from your Winning Amount.
-        {!props.bettingOpen && " Betting is closed — result showing."}
+        {!props.bettingOpen && " Betting is closed for this draw."}
         {props.loggedIn && cantAfford &&
           " Your total balance is below ₹10 — deposit in Wallet to keep playing."}
       </p>
@@ -1928,6 +1981,9 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
     bet: "Entry",
     win: "Winnings 2× → Winning Amount",
     withdraw: "Claim — winnings (test)",
+    admin_adjust: "Admin balance adjustment",
+    qr_send: "QR test send",
+    qr_receive: "QR test receive",
   };
 
   const claim = data?.claim;
@@ -2212,6 +2268,8 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </ul>
       )}
 
+      <PlayerQrSection token={token} />
+
       {/* Statement */}
       <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
         WALLET STATEMENT
@@ -2254,6 +2312,43 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </ul>
       )}
     </section>
+  );
+}
+
+// Player-to-player QR transfers (test mode): your own receive QR plus
+// a scanner to send test money to another player. The send debits your
+// Deposit Amount and credits theirs — balances can never be edited
+// from the player side, only moved by QR transfer.
+function PlayerQrSection({ token }: { token: string }) {
+  const queryClient = useQueryClient();
+  const code = useQuery({
+    queryKey: ["pay-code", token],
+    queryFn: () => api.getMyPayCode({ token }),
+    refetchInterval: 30000,
+  });
+  const invalidate = () => {
+    queryClient.invalidateQueries({ queryKey: ["wallet"] });
+    queryClient.invalidateQueries({ queryKey: ["state"] });
+    queryClient.invalidateQueries({ queryKey: ["session"] });
+    queryClient.invalidateQueries({ queryKey: ["notifications"] });
+  };
+  return (
+    <QrPanel
+      heading="QR — send & receive test money"
+      payString={code.data?.payString ?? null}
+      identifier={code.data?.identifier ?? ""}
+      receiveHint="Show this code to another player."
+      sendFn={async (args) => {
+        const res = await api.qrSend({ token, ...args });
+        return {
+          recipientName: res.recipientName,
+          recipientPhone: res.recipientPhone,
+          amount: res.amount,
+          ref: res.ref,
+        };
+      }}
+      onSent={invalidate}
+    />
   );
 }
 

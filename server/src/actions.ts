@@ -11,8 +11,17 @@
 // no real money), winnings credit a test wallet at 2× per winning entry,
 // and claims are simulated test payouts to a UPI ID (no live payout).
 //
-// Game rules (locked in Phase 1):
-// - 20s betting + 3s result display, server clock is authoritative.
+// Game rules (Ending World, 30-minute draws):
+// - THREE games: 7 SANGAM (GOLDEN STAR), 7 CHETAK (ROYAL RIDER),
+//   7 SUPER (MEGA JACKPOT). Each game has its own 0-9 betting, its own
+//   round per draw slot, its own least-selected result, its own admin
+//   swap. Server clock is authoritative; the schedule is IST
+//   (Asia/Kolkata, UTC+5:30, no daylight saving).
+// - Draws every 30 minutes, 09:00-21:00 IST (25 draws/day). Each
+//   30-minute cycle: 25 minutes betting, 2 minutes locked (no bets,
+//   no swaps), then the draw, then 3 minutes of result display.
+//   Betting for a draw opens right after the previous draw's result
+//   display ends. Outside 09:00-21:00 IST there is no betting.
 // - Least-selected digit wins, counted by ENTRIES; digits with 0 entries
 //   cannot win. Tie-break: lowest total stake on the digit, then
 //   smallest digit.
@@ -25,10 +34,22 @@
 //   claim limit (default 5, admin-adjustable per user) times in any
 //   rolling 12-hour window, counted server-side from withdrawal rows.
 //   Bets deduct Deposit Amount first, then Winning Amount.
-// - Admin may swap the result inside the 20s betting window (no reason
-//   field anywhere). The Player view NEVER receives swap/override data:
+// - Admin may swap a game's result inside that game's betting window,
+//   up to the 2-minute lock (no reason field anywhere). The Player view
+//   NEVER receives swap/override data:
 //   players see the swapped round as a plain result. No swap entered →
 //   auto logic applies.
+// - Admin balance edits (test mode): an admin may ADD to, or SET, a
+//   player's Deposit Amount — single player or the same amount added to
+//   ALL players. Every edit is recorded in walletTxns (kind
+//   "admin_adjust") and in the balanceAdjustments audit table, and the
+//   player is notified in-app. Winning Amount is never edited directly.
+// - QR test payments (test mode): every player has a demo QR code that
+//   encodes their test pay string (UPI ID when set, otherwise their
+//   mobile number). Scanning it (camera, with manual entry as fallback)
+//   simulates sending test money to that player's Deposit Amount — no
+//   real money ever moves. The admin console has the same receive QR
+//   and scanner.
 
 import {
 defineAction,
@@ -41,9 +62,96 @@ import { and, asc, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
 import * as schema from "./schema";
 
 const BET_RUPEES = 10;
-const BET_MS = 20_000;
-const RESULT_MS = 3_000;
-const CYCLE_MS = BET_MS + RESULT_MS;
+// --- 30-minute draw schedule (IST) ---
+// One cycle per draw: BETTING_MS betting, BET_LOCK_MS locked, then the
+// draw, then RESULT_MS of result display. BET_LOCK_MS is a named
+// constant on purpose: the 2-minute lock is pending user approval and
+// must stay easy to change to 0 / 1 / 5 minutes.
+export const DRAW_INTERVAL_MS = 30 * 60_000;
+export const BETTING_MS = 25 * 60_000;
+export const BET_LOCK_MS = 2 * 60_000;
+export const RESULT_MS = 3 * 60_000;
+export const IST_OFFSET_MS = (5 * 60 + 30) * 60_000; // Asia/Kolkata, no DST
+export const DRAW_START_MIN = 9 * 60; // first draw 09:00 IST
+export const DRAW_END_MIN = 21 * 60; // last draw 21:00 IST
+export const GAMES = schema.games;
+export type GameId = schema.GameId;
+export const GAME_META = schema.GAME_META;
+export function gameName(game: GameId): string {
+  return GAME_META[game].name;
+}
+
+export type DrawSlot = {
+  drawAt: number; // epoch ms of the draw (IST :00 / :30)
+  startsAt: number; // betting opens (drawAt - 27 min)
+  endsAt: number; // betting locks (drawAt - 2 min)
+  resultEndsAt: number; // result display ends (drawAt + 3 min)
+  drawId: string; // shared by all three games, e.g. "2026-11-28 09:30 IST"
+};
+
+// IST wall-clock parts for an epoch-ms instant. India has no DST, so a
+// fixed +5:30 offset is exact.
+export function istParts(now: number): { y: number; m: number; d: number; minOfDay: number } {
+  const ist = new Date(now + IST_OFFSET_MS);
+  return {
+    y: ist.getUTCFullYear(),
+    m: ist.getUTCMonth(),
+    d: ist.getUTCDate(),
+    minOfDay: ist.getUTCHours() * 60 + ist.getUTCMinutes(),
+  };
+}
+
+function slotForDraw(drawAt: number): DrawSlot {
+  const parts = istParts(drawAt);
+  const hh = String(Math.floor(parts.minOfDay / 60)).padStart(2, "0");
+  const mm = String(parts.minOfDay % 60).padStart(2, "0");
+  return {
+    drawAt,
+    startsAt: drawAt - BETTING_MS - BET_LOCK_MS,
+    endsAt: drawAt - BET_LOCK_MS,
+    resultEndsAt: drawAt + RESULT_MS,
+    drawId: `${parts.y}-${String(parts.m + 1).padStart(2, "0")}-${String(parts.d).padStart(2, "0")} ${hh}:${mm} IST`,
+  };
+}
+
+// The draw slot live at `now` (betting / locked / result phase), or
+// null when draws are closed (outside 09:00-21:00 IST).
+export function currentSlot(now: number): DrawSlot | null {
+  const parts = istParts(now);
+  const dayStartUtc = Date.UTC(parts.y, parts.m, parts.d) - IST_OFFSET_MS;
+  for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+    const slot = slotForDraw(dayStartUtc + min * 60_000);
+    if (now >= slot.startsAt && now < slot.resultEndsAt) return slot;
+  }
+  return null;
+}
+
+// Next draw time at/after `now` (the 09:00 draw tomorrow when the day
+// is over). Used to tell players/admins when draws reopen.
+export function nextDrawAt(now: number): number {
+  const parts = istParts(now);
+  const dayStartUtc = Date.UTC(parts.y, parts.m, parts.d) - IST_OFFSET_MS;
+  for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+    const drawAt = dayStartUtc + min * 60_000;
+    if (drawAt > now) return drawAt;
+  }
+  return dayStartUtc + 24 * 60 * 60_000 + DRAW_START_MIN * 60_000;
+}
+
+export type DrawPhase = "betting" | "locked" | "result" | "closed";
+export function phaseFor(slot: DrawSlot | null, now: number): DrawPhase {
+  if (!slot) return "closed";
+  if (now < slot.endsAt) return "betting";
+  if (now < slot.drawAt) return "locked";
+  return "result";
+}
+
+// Draw time of a stored round. New rounds: endsAt + BET_LOCK_MS.
+// Legacy 23-second rounds (pre-migration): resultEndsAt is earlier,
+// so min() keeps their old settle timing.
+export function drawAtOf(round: { endsAt: number; resultEndsAt: number }): number {
+  return Math.min(round.resultEndsAt, round.endsAt + BET_LOCK_MS);
+}
 const OTP_TTL_MS = 5 * 60_000;
 const WITHDRAW_PAID_AFTER_MS = 8_000;
 // Two-amount wallet rules.
@@ -80,15 +188,7 @@ const ADMIN_PHONE = process.env.ADMIN_PHONE ?? "";
 // wrong password is rejected with a generic message and opens nothing.
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
 const ADMIN_GRANT_TTL_MS = 5 * 60_000;
-// Anchor for the round cycle. Rounds are aligned to this epoch so the
-// Player view and the Admin view always see the same round.
-const EPOCH_MS = Date.UTC(2026, 0, 1, 0, 0, 0);
-
 type Db = SpaceDb<typeof schema>;
-
-function cycleStartFor(now: number): number {
-  return EPOCH_MS + Math.floor((now - EPOCH_MS) / CYCLE_MS) * CYCLE_MS;
-}
 
 // Test-mode placeholder password hash. This is a demo build with no real
 // accounts or money; a production build must use a real password KDF
@@ -151,7 +251,7 @@ function notifyStmt(
 
 // Simulated crowd so a solo tester plays a real contest. Crowd entries are
 // stored with userId = null and isCrowd = 1, never mixed into user records.
-function crowdPlan(roundStart: number): { digit: number; at: number }[] {
+function crowdPlan(roundStart: number, _game: GameId): { digit: number; at: number }[] {
   const total = 24 + Math.floor(Math.random() * 30); // 24–53 crowd entries
   const weights = Array.from({ length: 10 }, () => 0.4 + Math.random());
   const wSum = weights.reduce((a, b) => a + b, 0);
@@ -168,7 +268,7 @@ function crowdPlan(roundStart: number): { digit: number; at: number }[] {
     }
     plan.push({
       digit,
-      at: roundStart + 500 + Math.floor(Math.random() * (BET_MS - 1500)),
+      at: roundStart + 500 + Math.floor(Math.random() * (BETTING_MS - 1500)),
     });
   }
   return plan;
@@ -176,38 +276,51 @@ function crowdPlan(roundStart: number): { digit: number; at: number }[] {
 
 async function getOrCreateRound(
   db: Db,
-  cycleStart: number,
+  game: GameId,
+  slot: DrawSlot,
 ): Promise<typeof schema.rounds.$inferSelect> {
   const existing = await db
     .select()
     .from(schema.rounds)
-    .where(eq(schema.rounds.startsAt, cycleStart))
+    .where(
+      and(
+        eq(schema.rounds.game, game),
+        eq(schema.rounds.startsAt, slot.startsAt),
+      ),
+    )
     .limit(1);
   if (existing[0]) return existing[0];
 
   const inserted = await db
     .insert(schema.rounds)
     .values({
-      startsAt: cycleStart,
-      endsAt: cycleStart + BET_MS,
-      resultEndsAt: cycleStart + CYCLE_MS,
+      game,
+      startsAt: slot.startsAt,
+      endsAt: slot.endsAt,
+      resultEndsAt: slot.resultEndsAt,
       status: "open",
     })
-    .onConflictDoNothing({ target: schema.rounds.startsAt })
+    .onConflictDoNothing({ target: [schema.rounds.game, schema.rounds.startsAt] })
     .returning();
   const round = inserted[0];
   if (!round) {
     const raced = await db.select().from(schema.rounds)
-      .where(eq(schema.rounds.startsAt, cycleStart)).limit(1);
+      .where(
+        and(
+          eq(schema.rounds.game, game),
+          eq(schema.rounds.startsAt, slot.startsAt),
+        ),
+      ).limit(1);
     if (raced[0]) return raced[0];
     throw new Error("Could not create round");
   }
 
-  const plan = crowdPlan(cycleStart);
+  const plan = crowdPlan(slot.startsAt, game);
   if (plan.length > 0) {
     const stmts: any[] = plan.map((p) =>
       db.insert(schema.bets).values({
         roundId: round.id,
+        game,
         userId: null,
         digit: p.digit,
         stake: BET_RUPEES,
@@ -316,7 +429,7 @@ async function settleRound(
         depositAfter: user.depositBalance,
         winningAfter: newWinning,
         ref: `round_${round.id}`,
-        note: `Won round #${round.id} — digit ${finalDigit} paid 2× into Winning Amount`,
+        note: `Won ${gameName(round.game as GameId)} draw #${round.id} — digit ${finalDigit} paid 2× into Winning Amount`,
         createdAt: now,
       }),
     );
@@ -325,8 +438,8 @@ async function settleRound(
         db,
         userId,
         "win",
-        `Congratulations! You won ₹${credit} in round #${round.id}`,
-        `Digit ${finalDigit} won and paid 2× per entry. ₹${credit} has been added to your Winning Amount — it is now ₹${newWinning}. Only winnings can be claimed, and claims open when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}.`,
+        `Congratulations! You won ₹${credit} in ${gameName(round.game as GameId)}`,
+        `Digit ${finalDigit} won draw #${round.id} and paid 2× per entry. ₹${credit} has been added to your Winning Amount — it is now ₹${newWinning}. Only winnings can be claimed, and claims open when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}.`,
         now,
       ),
     );
@@ -339,8 +452,8 @@ async function settleRound(
         db,
         userId,
         "result",
-        `Round #${round.id} result: digit ${finalDigit}`,
-        `Your entries staked ₹${stake} in round #${round.id} — no win this time. The winning digit was ${finalDigit}.`,
+        `${gameName(round.game as GameId)} result: digit ${finalDigit}`,
+        `Your entries staked ₹${stake} in draw #${round.id} — no win this time. The winning digit was ${finalDigit}.`,
         now,
       ),
     );
@@ -363,37 +476,54 @@ async function settleRound(
   if (first) await db.batch([first, ...rest]);
 }
 
-// Bring the world up to date for `now`: make sure the current round exists
-// and settle every earlier round whose betting window has closed.
-async function syncRounds(
-  db: Db,
-  now: number,
-): Promise<typeof schema.rounds.$inferSelect> {
-  const currentStart = cycleStartFor(now);
+export type DrawSync = {
+  slot: DrawSlot | null;
+  phase: DrawPhase;
+  rounds: (typeof schema.rounds.$inferSelect)[];
+  nextDrawAt: number;
+};
+
+// Bring the world up to date for `now`: settle every open round whose
+// draw time has passed (all three games), then make sure the current
+// slot's round exists for each game. Player and admin both call this,
+// so both sides always see the same three rounds for the same draw
+// slot — one shared draw record, in sync by construction. Outside
+// 09:00-21:00 IST there is no current slot and no rounds are created.
+async function syncRounds(db: Db, now: number): Promise<DrawSync> {
+  const slot = currentSlot(now);
+  const phase = phaseFor(slot, now);
   const due = await db
     .select()
     .from(schema.rounds)
-    .where(
-      and(eq(schema.rounds.status, "open"), lte(schema.rounds.endsAt, now)),
-    )
+    .where(eq(schema.rounds.status, "open"))
     .orderBy(asc(schema.rounds.startsAt));
   for (const r of due) {
-    await settleRound(db, r, now);
+    if (now >= drawAtOf(r)) await settleRound(db, r, now);
   }
-  // Also settle the current cycle's round if its betting window just closed
-  // (it is in `due` when it already existed; create-then-check covers the
-  // first visitor arriving during the result window).
-  const current = await getOrCreateRound(db, currentStart);
-  if (current.status === "open" && current.endsAt <= now) {
-    await settleRound(db, current, now);
-    const fresh = await db
-      .select()
-      .from(schema.rounds)
-      .where(eq(schema.rounds.id, current.id))
-      .limit(1);
-    return fresh[0] ?? current;
+  const rounds: (typeof schema.rounds.$inferSelect)[] = [];
+  if (slot) {
+    for (const game of GAMES) {
+      let round = await getOrCreateRound(db, game, slot);
+      if (round.status === "open" && now >= drawAtOf(round)) {
+        await settleRound(db, round, now);
+        const fresh = await db
+          .select()
+          .from(schema.rounds)
+          .where(eq(schema.rounds.id, round.id))
+          .limit(1);
+        round = fresh[0] ?? round;
+      }
+      rounds.push(round);
+    }
   }
-  return current;
+  return { slot, phase, rounds, nextDrawAt: nextDrawAt(now) };
+}
+
+function roundForGame(
+  sync: DrawSync,
+  game: GameId,
+): typeof schema.rounds.$inferSelect | undefined {
+  return sync.rounds.find((r) => r.game === game);
 }
 
 async function userForToken(
@@ -468,6 +598,46 @@ async function settleWithdrawals(db: Db, now: number) {
 function effectiveClaimLimit(user: { claimLimit: number | null }): number {
   return user.claimLimit ?? DEFAULT_CLAIM_LIMIT;
 }
+
+// --- QR test payments + admin balance adjustments (TEST MODE ONLY) ---
+// A player's test pay string. It encodes only their test payment
+// identifier — their UPI ID when one is set, otherwise their mobile
+// number. It never encodes a password, token or any real payment
+// credential, and it is only ever a pointer to a test wallet.
+export const QR_PAY_PREFIX = "endingworld:test:";
+export function payStringFor(user: { upiId: string; phone: string }): string {
+  const id = user.upiId.trim() || user.phone.trim();
+  return `${QR_PAY_PREFIX}${id}`;
+}
+// Returns the identifier inside a scanned/typed pay string, or null
+// when the string is not an Ending World test pay code.
+export function parsePayString(raw: string): string | null {
+  const s = raw.trim();
+  if (!s.startsWith(QR_PAY_PREFIX)) return null;
+  const id = s.slice(QR_PAY_PREFIX.length).trim();
+  if (!id || /\s/.test(id) || id.length > 100) return null;
+  return id;
+}
+async function userForPayIdentifier(
+  db: Db,
+  identifier: string,
+): Promise<typeof schema.users.$inferSelect | null> {
+  const byUpi = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.upiId, identifier))
+    .limit(1);
+  if (byUpi[0]) return byUpi[0];
+  const byPhone = await db
+    .select()
+    .from(schema.users)
+    .where(eq(schema.users.phone, identifier))
+    .limit(1);
+  return byPhone[0] ?? null;
+}
+// Per-adjustment cap, matching the top-up cap: no single admin add/set
+// (and no single QR send) moves more than ₹50,000 of test money.
+const ADJUST_MAX = 50_000;
 
 // Claim window state for a user: how many claims (withdrawal rows) fall in
 // the rolling last 12 hours, the effective limit (admin-set or default),
@@ -637,8 +807,10 @@ async function issuePlayerSession(
   return { token, user: toUserShape(user) };
 }
 
+const gameShape = z.enum(["sangam", "chetak", "super"]);
 const roundSummaryShape = z.object({
   id: z.number(),
+  game: gameShape,
   finalDigit: z.number().nullable(),
   counts: z.array(z.number()),
   totalEntries: z.number(),
@@ -677,6 +849,7 @@ async function roundSummary(
   }
   return {
     id: round.id,
+    game: round.game as GameId,
     finalDigit: round.finalDigit,
     counts,
     totalEntries: round.totalEntries,
@@ -692,6 +865,7 @@ async function roundSummary(
 
 const roundHistoryShape = z.object({
   id: z.number(),
+  game: gameShape,
   autoDigit: z.number().nullable(),
   finalDigit: z.number().nullable(),
   overridden: z.boolean(),
@@ -716,6 +890,7 @@ async function roundHistoryRow(
   for (const b of roundBets) counts[b.digit] = (counts[b.digit] ?? 0) + 1;
   return {
     id: round.id,
+    game: round.game as GameId,
     autoDigit: round.autoDigit,
     finalDigit: round.finalDigit,
     overridden:
@@ -1025,28 +1200,40 @@ export const Actions = {
 
   getState: defineAction({
     description:
-      "Returns the live game state for the Player view: current round and countdown, per-digit entry counts, the caller's entries this round, and recent settled rounds. Plain results only — no swap/override data is ever included.",
+      "Returns the live game state for the Player view: the current 30-minute draw slot (same draw ID, timer and result for all three games), per-game per-digit entry counts, the caller's entries this draw, and recent settled draws. Plain results only — no swap/override data is ever included. Outside 09:00-21:00 IST draws are closed and nextDrawAt is the next 09:00 draw.",
     request: z.object({ token: z.string().default("") }),
     response: z.object({
       serverNow: z.number(),
-      phase: z.enum(["betting", "result"]),
-      round: z.object({
-        id: z.number(),
-        startsAt: z.number(),
-        endsAt: z.number(),
-        resultEndsAt: z.number(),
-        counts: z.array(z.number()),
-        stakes: z.array(z.number()),
-        totalEntries: z.number(),
-        totalPool: z.number(),
-      }),
-      myEntries: z.array(
-        z.object({ digit: z.number(), entries: z.number(), stake: z.number() }),
+      phase: z.enum(["betting", "locked", "result", "closed"]),
+      drawsOpen: z.boolean(),
+      drawId: z.string().nullable(),
+      drawAt: z.number().nullable(),
+      nextDrawAt: z.number(),
+      games: z.array(
+        z.object({
+          game: gameShape,
+          name: z.string(),
+          sub: z.string(),
+          round: z.object({
+            id: z.number(),
+            startsAt: z.number(),
+            endsAt: z.number(),
+            resultEndsAt: z.number(),
+            drawAt: z.number(),
+            counts: z.array(z.number()),
+            stakes: z.array(z.number()),
+            totalEntries: z.number(),
+            totalPool: z.number(),
+          }).nullable(),
+          myEntries: z.array(
+            z.object({ digit: z.number(), entries: z.number(), stake: z.number() }),
+          ),
+          lastResult: roundSummaryShape.nullable(),
+        }),
       ),
       myBalance: z.number().nullable(),
       myDepositBalance: z.number().nullable(),
       myWinningBalance: z.number().nullable(),
-      lastResult: roundSummaryShape.nullable(),
       history: z.array(roundSummaryShape),
     }),
     async handler(ctx, args) {
@@ -1054,41 +1241,9 @@ export const Actions = {
       const now = Date.now();
       // Settle first, then read the user, so a win credited by this very
       // call is already in the balance we return.
-      const round = await syncRounds(db, now);
+      const sync = await syncRounds(db, now);
       const user = await userForToken(db, args.token);
       if (user) await touchPresence(db, args.token, now);
-      const phase: "betting" | "result" = now < round.endsAt ? "betting" : "result";
-
-      // Live counts: only bets whose (simulated) arrival time has passed.
-      const visible = await db
-        .select()
-        .from(schema.bets)
-        .where(
-          and(
-            eq(schema.bets.roundId, round.id),
-            lte(schema.bets.createdAt, now),
-          ),
-        );
-      const counts = new Array<number>(10).fill(0);
-      const stakes = new Array<number>(10).fill(0);
-      for (const b of visible) {
-        counts[b.digit] = (counts[b.digit] ?? 0) + 1;
-        stakes[b.digit] = (stakes[b.digit] ?? 0) + b.stake;
-      }
-
-      const myMap = new Map<number, { entries: number; stake: number }>();
-      if (user) {
-        for (const b of visible) {
-          if (b.userId !== user.id) continue;
-          const cur = myMap.get(b.digit) ?? { entries: 0, stake: 0 };
-          cur.entries += 1;
-          cur.stake += b.stake;
-          myMap.set(b.digit, cur);
-        }
-      }
-      const myEntries = [...myMap.entries()]
-        .map(([digit, v]) => ({ digit, entries: v.entries, stake: v.stake }))
-        .sort((a, b) => a.digit - b.digit);
 
       const settled = await db
         .select()
@@ -1101,24 +1256,83 @@ export const Actions = {
         summaries.push(await roundSummary(db, r, user?.id ?? null));
       }
 
+      const games = [];
+      for (const game of GAMES) {
+        const round = roundForGame(sync, game) ?? null;
+        let counts = new Array<number>(10).fill(0);
+        let stakes = new Array<number>(10).fill(0);
+        let myEntries: { digit: number; entries: number; stake: number }[] = [];
+        let lastResult: Awaited<ReturnType<typeof roundSummary>> | null = null;
+        if (round) {
+          // Live counts: only bets whose (simulated) arrival time has passed.
+          const visible = await db
+            .select()
+            .from(schema.bets)
+            .where(
+              and(
+                eq(schema.bets.roundId, round.id),
+                lte(schema.bets.createdAt, now),
+              ),
+            );
+          for (const b of visible) {
+            counts[b.digit] = (counts[b.digit] ?? 0) + 1;
+            stakes[b.digit] = (stakes[b.digit] ?? 0) + b.stake;
+          }
+          const myMap = new Map<number, { entries: number; stake: number }>();
+          if (user) {
+            for (const b of visible) {
+              if (b.userId !== user.id) continue;
+              const cur = myMap.get(b.digit) ?? { entries: 0, stake: 0 };
+              cur.entries += 1;
+              cur.stake += b.stake;
+              myMap.set(b.digit, cur);
+            }
+          }
+          myEntries = [...myMap.entries()]
+            .map(([digit, v]) => ({ digit, entries: v.entries, stake: v.stake }))
+            .sort((a, b) => a.digit - b.digit);
+          lastResult = summaries.find((x) => x.game === game) ?? null;
+          games.push({
+            game,
+            name: GAME_META[game].name,
+            sub: GAME_META[game].sub,
+            round: {
+              id: round.id,
+              startsAt: round.startsAt,
+              endsAt: round.endsAt,
+              resultEndsAt: round.resultEndsAt,
+              drawAt: drawAtOf(round),
+              counts,
+              stakes,
+              totalEntries: visible.length,
+              totalPool: visible.reduce((a, b) => a + b.stake, 0),
+            },
+            myEntries,
+            lastResult,
+          });
+        } else {
+          games.push({
+            game,
+            name: GAME_META[game].name,
+            sub: GAME_META[game].sub,
+            round: null,
+            myEntries,
+            lastResult,
+          });
+        }
+      }
+
       return {
         serverNow: now,
-        phase,
-        round: {
-          id: round.id,
-          startsAt: round.startsAt,
-          endsAt: round.endsAt,
-          resultEndsAt: round.resultEndsAt,
-          counts,
-          stakes,
-          totalEntries: visible.length,
-          totalPool: visible.reduce((a, b) => a + b.stake, 0),
-        },
-        myEntries,
+        phase: sync.phase,
+        drawsOpen: sync.slot !== null,
+        drawId: sync.slot?.drawId ?? null,
+        drawAt: sync.slot?.drawAt ?? null,
+        nextDrawAt: sync.nextDrawAt,
+        games,
         myBalance: user ? user.depositBalance + user.winningBalance : null,
         myDepositBalance: user ? user.depositBalance : null,
         myWinningBalance: user ? user.winningBalance : null,
-        lastResult: summaries[0] ?? null,
         history: summaries,
       };
     },
@@ -1154,9 +1368,10 @@ export const Actions = {
 
   placeBet: defineAction({
     description:
-      "Buys one ₹10 entry on a digit in the current round. The stake is deducted from the Deposit Amount first, and only from the Winning Amount if the Deposit Amount is not enough. Fails when logged out, out of funds, or betting has closed.",
+      "Buys one ₹10 entry on a digit in one game for the current 30-minute draw. The stake is deducted from the Deposit Amount first, and only from the Winning Amount if the Deposit Amount is not enough. Fails when logged out, out of funds, draws are closed (outside 09:00-21:00 IST), or betting has locked (2 minutes before the draw).",
     request: z.object({
       token: z.string().min(1),
+      game: gameShape,
       digit: z.number().int().min(0).max(9),
     }),
     response: z.object({
@@ -1164,17 +1379,22 @@ export const Actions = {
       depositBalance: z.number(),
       winningBalance: z.number(),
       roundId: z.number(),
+      game: gameShape,
       digit: z.number(),
       myEntriesOnDigit: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      const round = await syncRounds(db, now);
+      const sync = await syncRounds(db, now);
+      const round = roundForGame(sync, args.game);
       const user = await userForToken(db, args.token);
       if (!user) throw new Error("Log in with your mobile number to play.");
+      if (!round || sync.phase === "closed") {
+        throw new Error("Draws are closed. Draws run every 30 minutes from 09:00 AM to 09:00 PM IST — the next draw is at " + fmtDateTime(sync.nextDrawAt) + ".");
+      }
       if (now >= round.endsAt || round.status !== "open") {
-        throw new Error("Betting is closed for this round. Wait for the next one.");
+        throw new Error("Betting has locked for this draw (2 minutes before the draw). Wait for the next draw.");
       }
       const total = user.depositBalance + user.winningBalance;
       if (total < BET_RUPEES) {
@@ -1199,6 +1419,7 @@ export const Actions = {
           .where(eq(schema.users.id, user.id)),
         db.insert(schema.bets).values({
           roundId: round.id,
+          game: args.game,
           userId: user.id,
           digit: args.digit,
           stake: BET_RUPEES,
@@ -1215,8 +1436,8 @@ export const Actions = {
           ref: `round_${round.id}`,
           note:
             fromWinning > 0
-              ? `Entry on digit ${args.digit} — round #${round.id} (₹${fromDeposit} from Deposit Amount + ₹${fromWinning} from Winning Amount)`
-              : `Entry on digit ${args.digit} — round #${round.id}`,
+              ? `Entry on digit ${args.digit} — ${gameName(args.game)} draw #${round.id} (₹${fromDeposit} from Deposit Amount + ₹${fromWinning} from Winning Amount)`
+              : `Entry on digit ${args.digit} — ${gameName(args.game)} draw #${round.id}`,
           createdAt: now,
         }),
       ];
@@ -1239,6 +1460,7 @@ export const Actions = {
         depositBalance: newDeposit,
         winningBalance: newWinning,
         roundId: round.id,
+        game: args.game,
         digit: args.digit,
         myEntriesOnDigit: mine.length,
       };
@@ -1724,31 +1946,44 @@ export const Actions = {
 
   getAdminState: defineAction({
     description:
-      "Returns everything the Admin view shows, all from the same shared database the players use: the live round with countdown and per-digit entry counts, projected auto winner, armed swap, round history with swap flags, the swap log, live statistics, the last 100 results, live presence, every registered user with Deposit/Winning amounts and claim-limit state, broadcasts, and withdrawals. Requires an admin session.",
+      "Returns everything the Admin view shows, all from the same shared database the players use: the current 30-minute draw slot with the same draw ID/timer/result as the Player view, per-game live rounds with countdown and per-digit entry counts, projected auto winner and armed swap per game, round history with swap flags, the swap log, live statistics, the last 100 results, live presence, every registered user with Deposit/Winning amounts and claim-limit state, broadcasts, and withdrawals. Requires an admin session. Outside 09:00-21:00 IST draws are closed and nextDrawAt is the next 09:00 draw.",
     request: z.object({ token: z.string().min(1) }),
     response: z.object({
       serverNow: z.number(),
-      phase: z.enum(["betting", "result"]),
-      round: z.object({
-        id: z.number(),
-        startsAt: z.number(),
-        endsAt: z.number(),
-        resultEndsAt: z.number(),
-        counts: z.array(z.number()),
-        stakes: z.array(z.number()),
-        playerCounts: z.array(z.number()),
-        crowdCounts: z.array(z.number()),
-        totalEntries: z.number(),
-        totalPool: z.number(),
-        overrideDigit: z.number().nullable(),
-        projectedAutoDigit: z.number().nullable(),
-      }),
+      phase: z.enum(["betting", "locked", "result", "closed"]),
+      drawsOpen: z.boolean(),
+      drawId: z.string().nullable(),
+      drawAt: z.number().nullable(),
+      nextDrawAt: z.number(),
+      games: z.array(
+        z.object({
+          game: gameShape,
+          name: z.string(),
+          sub: z.string(),
+          round: z.object({
+            id: z.number(),
+            startsAt: z.number(),
+            endsAt: z.number(),
+            resultEndsAt: z.number(),
+            drawAt: z.number(),
+            counts: z.array(z.number()),
+            stakes: z.array(z.number()),
+            playerCounts: z.array(z.number()),
+            crowdCounts: z.array(z.number()),
+            totalEntries: z.number(),
+            totalPool: z.number(),
+            overrideDigit: z.number().nullable(),
+            projectedAutoDigit: z.number().nullable(),
+          }).nullable(),
+        }),
+      ),
       lastResult: roundHistoryShape.nullable(),
       history: z.array(roundHistoryShape),
       overrideLog: z.array(
         z.object({
           id: z.number(),
           roundId: z.number(),
+          game: gameShape,
           digit: z.number(),
           createdAt: z.number(),
         }),
@@ -1778,6 +2013,7 @@ export const Actions = {
       lastResults: z.array(
         z.object({
           id: z.number(),
+          game: gameShape,
           winningDigit: z.number().nullable(),
           totalEntries: z.number(),
           totalPool: z.number(),
@@ -1835,56 +2071,104 @@ export const Actions = {
           paidAt: z.number().nullable(),
         }),
       ),
+      balanceAdjustments: z.array(
+        z.object({
+          id: z.number(),
+          userId: z.number(),
+          phone: z.string(),
+          name: z.string(),
+          mode: z.enum(["add", "set"]),
+          amount: z.number(),
+          previousDeposit: z.number(),
+          newDeposit: z.number(),
+          note: z.string(),
+          ref: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
       const now = Date.now();
-      const round = await syncRounds(db, now);
+      const sync = await syncRounds(db, now);
       await settleWithdrawals(db, now);
-      const phase: "betting" | "result" =
-        now < round.endsAt ? "betting" : "result";
 
-      // Live counts: only bets whose (simulated) arrival time has passed.
-      const visible = await db
-        .select()
-        .from(schema.bets)
-        .where(
-          and(
-            eq(schema.bets.roundId, round.id),
-            lte(schema.bets.createdAt, now),
-          ),
-        );
-      const counts = new Array<number>(10).fill(0);
-      const stakes = new Array<number>(10).fill(0);
-      const playerCounts = new Array<number>(10).fill(0);
-      const crowdCounts = new Array<number>(10).fill(0);
-      for (const b of visible) {
-        counts[b.digit] = (counts[b.digit] ?? 0) + 1;
-        stakes[b.digit] = (stakes[b.digit] ?? 0) + b.stake;
-        if (b.isCrowd === 1) {
-          crowdCounts[b.digit] = (crowdCounts[b.digit] ?? 0) + 1;
-        } else {
-          playerCounts[b.digit] = (playerCounts[b.digit] ?? 0) + 1;
-        }
-      }
-
-      // What the auto logic would pick right now, from the visible counts.
-      let projectedAutoDigit: number | null = null;
-      for (let d = 0; d < 10; d++) {
-        if ((counts[d] ?? 0) < 1) continue;
-        if (projectedAutoDigit === null) {
-          projectedAutoDigit = d;
+      // Per-game live state, all from the same shared rounds the
+      // players bet on, so admin and players can never disagree.
+      const games = [];
+      const allVisible: (typeof schema.bets.$inferSelect)[] = [];
+      for (const game of GAMES) {
+        const round = roundForGame(sync, game) ?? null;
+        if (!round) {
+          games.push({
+            game,
+            name: GAME_META[game].name,
+            sub: GAME_META[game].sub,
+            round: null,
+          });
           continue;
         }
-        const c = counts[d] ?? 0;
-        const ca = counts[projectedAutoDigit] ?? 0;
-        if (
-          c < ca ||
-          (c === ca && (stakes[d] ?? 0) < (stakes[projectedAutoDigit] ?? 0))
-        ) {
-          projectedAutoDigit = d;
+        const visible = await db
+          .select()
+          .from(schema.bets)
+          .where(
+            and(
+              eq(schema.bets.roundId, round.id),
+              lte(schema.bets.createdAt, now),
+            ),
+          );
+        allVisible.push(...visible);
+        const counts = new Array<number>(10).fill(0);
+        const stakes = new Array<number>(10).fill(0);
+        const playerCounts = new Array<number>(10).fill(0);
+        const crowdCounts = new Array<number>(10).fill(0);
+        for (const b of visible) {
+          counts[b.digit] = (counts[b.digit] ?? 0) + 1;
+          stakes[b.digit] = (stakes[b.digit] ?? 0) + b.stake;
+          if (b.isCrowd === 1) {
+            crowdCounts[b.digit] = (crowdCounts[b.digit] ?? 0) + 1;
+          } else {
+            playerCounts[b.digit] = (playerCounts[b.digit] ?? 0) + 1;
+          }
         }
+        // What the auto logic would pick right now, from the visible counts.
+        let projectedAutoDigit: number | null = null;
+        for (let d = 0; d < 10; d++) {
+          if ((counts[d] ?? 0) < 1) continue;
+          if (projectedAutoDigit === null) {
+            projectedAutoDigit = d;
+            continue;
+          }
+          const c = counts[d] ?? 0;
+          const ca = counts[projectedAutoDigit] ?? 0;
+          if (
+            c < ca ||
+            (c === ca && (stakes[d] ?? 0) < (stakes[projectedAutoDigit] ?? 0))
+          ) {
+            projectedAutoDigit = d;
+          }
+        }
+        games.push({
+          game,
+          name: GAME_META[game].name,
+          sub: GAME_META[game].sub,
+          round: {
+            id: round.id,
+            startsAt: round.startsAt,
+            endsAt: round.endsAt,
+            resultEndsAt: round.resultEndsAt,
+            drawAt: drawAtOf(round),
+            counts,
+            stakes,
+            playerCounts,
+            crowdCounts,
+            totalEntries: visible.length,
+            totalPool: visible.reduce((a, b) => a + b.stake, 0),
+            overrideDigit: round.overrideDigit,
+            projectedAutoDigit,
+          },
+        });
       }
 
       const settled = await db
@@ -1905,11 +2189,11 @@ export const Actions = {
         .limit(20);
 
       // Live presence: a user is PLAYING when they have a real (non-crowd)
-      // entry in the current round; WATCHING when they are logged in
+      // entry in any current round; WATCHING when they are logged in
       // (player session seen inside the presence window) but have not bet
-      // in the current round; otherwise OFFLINE.
+      // in the current draw; otherwise OFFLINE.
       const playingIds = new Set<number>();
-      for (const b of visible) {
+      for (const b of allVisible) {
         if (b.isCrowd !== 1 && b.userId !== null) playingIds.add(b.userId);
       }
       const recentSessions = await db
@@ -1932,9 +2216,6 @@ export const Actions = {
         registeredIds.has(id),
       ).length;
 
-      // Claims made inside the rolling 12-hour window, grouped per user,
-      // so each row can show the effective limit, claims used and claims
-      // remaining that the player's claim action enforces.
       const recentClaims = await db
         .select()
         .from(schema.withdrawals)
@@ -2017,8 +2298,6 @@ export const Actions = {
 
       const settledAgg = await db
         .select({
-          // count(*) and sum() return bigint in PostgreSQL, which pg hands
-          // back as a string; cast to int so the values are JS numbers.
           rounds: sql<number>`count(*)::int`,
           entries: sql<number>`coalesce(sum(${schema.rounds.totalEntries}), 0)::int`,
           pool: sql<number>`coalesce(sum(${schema.rounds.totalPool}), 0)::int`,
@@ -2029,9 +2308,6 @@ export const Actions = {
       const agg = settledAgg[0] ?? { rounds: 0, entries: 0, pool: 0, payout: 0 };
       const pending = allWithdrawals.filter((w) => w.status === "processing");
 
-      // Last 100 results — exactly the newest 100 settled rounds. When
-      // result 101 arrives the oldest simply falls out of this window,
-      // so the list never holds more than 100.
       const last100Rounds = await db
         .select()
         .from(schema.rounds)
@@ -2041,8 +2317,16 @@ export const Actions = {
 
       const last100DigitCounts = new Array<number>(10).fill(0);
       const last100WinningDigitCounts = new Array<number>(10).fill(0);
+      const currentDigitCounts = new Array<number>(10).fill(0);
+      for (const g of games) {
+        if (!g.round) continue;
+        for (let d = 0; d < 10; d++) {
+          currentDigitCounts[d] = (currentDigitCounts[d] ?? 0) + (g.round.counts[d] ?? 0);
+        }
+      }
       const lastResults: {
         id: number;
+        game: GameId;
         winningDigit: number | null;
         totalEntries: number;
         totalPool: number;
@@ -2067,6 +2351,7 @@ export const Actions = {
         }
         lastResults.push({
           id: r.id,
+          game: r.game as GameId,
           winningDigit: r.finalDigit,
           totalEntries: r.totalEntries,
           totalPool: r.totalPool,
@@ -2076,34 +2361,48 @@ export const Actions = {
         });
       }
 
-      // Total registered users (not capped by the 100-row users list).
       const userCountAgg = await db
         .select({ c: sql<number>`count(*)::int` })
         .from(schema.users);
       const registeredUsersTotal = userCountAgg[0]?.c ?? allUsers.length;
 
+      // Admin balance-adjustment audit history, newest first.
+      const adjustmentRows = await db
+        .select()
+        .from(schema.balanceAdjustments)
+        .orderBy(desc(schema.balanceAdjustments.id))
+        .limit(25);
+      const balanceAdjustments = adjustmentRows.map((a) => {
+        const u = allUsers.find((x) => x.id === a.userId);
+        return {
+          id: a.id,
+          userId: a.userId,
+          phone: u?.phone ?? "",
+          name: u?.name ?? "",
+          mode: a.mode as "add" | "set",
+          amount: a.amount,
+          previousDeposit: a.previousDeposit,
+          newDeposit: a.newDeposit,
+          note: a.note,
+          ref: a.ref,
+          createdAt: a.createdAt,
+        };
+      });
+
       return {
         serverNow: now,
-        phase,
-        round: {
-          id: round.id,
-          startsAt: round.startsAt,
-          endsAt: round.endsAt,
-          resultEndsAt: round.resultEndsAt,
-          counts,
-          stakes,
-          playerCounts,
-          crowdCounts,
-          totalEntries: visible.length,
-          totalPool: visible.reduce((a, b) => a + b.stake, 0),
-          overrideDigit: round.overrideDigit,
-          projectedAutoDigit,
-        },
+        phase: sync.phase,
+        drawsOpen: sync.slot !== null,
+        drawId: sync.slot?.drawId ?? null,
+        drawAt: sync.slot?.drawAt ?? null,
+        nextDrawAt: sync.nextDrawAt,
+        games,
         lastResult: history[0] ?? null,
         history,
         overrideLog: log.map((l) => ({
           id: l.id,
           roundId: l.roundId,
+          game: l.game as GameId,
           digit: l.digit,
           createdAt: l.createdAt,
         })),
@@ -2128,7 +2427,7 @@ export const Actions = {
           playingNow: playingCount,
           watchingNow: onlineCount - playingCount,
           registeredUsers: registeredUsersTotal,
-          currentDigitCounts: counts,
+          currentDigitCounts,
           last100DigitCounts,
           last100WinningDigitCounts,
         },
@@ -2146,6 +2445,7 @@ export const Actions = {
           createdAt: b.createdAt,
         })),
         withdrawals: withdrawalRows,
+        balanceAdjustments,
       };
     },
   }),
@@ -2224,12 +2524,25 @@ export const Actions = {
           createdAt: z.number(),
         }),
       ),
+      balanceAdjustHistory: z.array(
+        z.object({
+          id: z.number(),
+          mode: z.enum(["add", "set"]),
+          amount: z.number(),
+          previousDeposit: z.number(),
+          newDeposit: z.number(),
+          note: z.string(),
+          ref: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
       const now = Date.now();
-      const round = await syncRounds(db, now);
+      const sync = await syncRounds(db, now);
+      const currentRoundIds = new Set(sync.rounds.map((r) => r.id));
 
       const urows = await db
         .select()
@@ -2279,7 +2592,7 @@ export const Actions = {
           ),
         )
         .limit(1);
-      const playingNow = ub.some((b) => b.roundId === round.id);
+      const playingNow = ub.some((b) => currentRoundIds.has(b.roundId));
       const status = playingNow
         ? ("playing" as const)
         : userSessions.length > 0
@@ -2292,6 +2605,12 @@ export const Actions = {
         .from(schema.claimLimitChanges)
         .where(eq(schema.claimLimitChanges.userId, user.id))
         .orderBy(desc(schema.claimLimitChanges.id))
+        .limit(10);
+      const adjustHistory = await db
+        .select()
+        .from(schema.balanceAdjustments)
+        .where(eq(schema.balanceAdjustments.userId, user.id))
+        .orderBy(desc(schema.balanceAdjustments.id))
         .limit(10);
 
       return {
@@ -2352,6 +2671,16 @@ export const Actions = {
           upiId: w.upiId,
           status: w.status,
           createdAt: w.createdAt,
+        })),
+        balanceAdjustHistory: adjustHistory.map((a) => ({
+          id: a.id,
+          mode: a.mode as "add" | "set",
+          amount: a.amount,
+          previousDeposit: a.previousDeposit,
+          newDeposit: a.newDeposit,
+          note: a.note,
+          ref: a.ref,
+          createdAt: a.createdAt,
         })),
       };
     },
@@ -2470,27 +2799,35 @@ export const Actions = {
 
   setOverride: defineAction({
     description:
-      "Admin: swaps the current round's result to a chosen digit, inside the 20s betting window only. No reason is asked or stored; the swap is recorded in the admin swap log by round and digit, and the shared round settles on the swapped digit — players see it as a plain result. Requires an admin session (admin password checked at login, on the server).",
+      "Admin: swaps one game's result for the current draw to a chosen digit, inside that game's betting window only (up to the 2-minute lock). No reason is asked or stored; the swap is recorded in the admin swap log by game, round and digit, and the shared round settles on the swapped digit — players see it as a plain result. Requires an admin session (admin password checked at login, on the server).",
     request: z.object({
       token: z.string().min(1),
+      game: gameShape,
       digit: z.number().int().min(0).max(9),
     }),
     response: z.object({
       ok: z.literal(true),
       roundId: z.number(),
+      game: gameShape,
       digit: z.number(),
     }),
     async handler(
       ctx,
       args,
-    ): Promise<{ ok: true; roundId: number; digit: number }> {
+    ): Promise<{ ok: true; roundId: number; game: GameId; digit: number }> {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
       const now = Date.now();
-      const round = await syncRounds(db, now);
+      const sync = await syncRounds(db, now);
+      const round = roundForGame(sync, args.game);
+      if (!round || sync.phase === "closed") {
+        throw new Error(
+          "Draws are closed. Swaps are only allowed while a draw is open.",
+        );
+      }
       if (now >= round.endsAt || round.status !== "open") {
         throw new Error(
-          "The swap window for this round has closed. Swaps are only allowed inside the 20s betting window — wait for the next round.",
+          "The swap window for this draw has closed. Swaps are only allowed inside the betting window, up to 2 minutes before the draw — wait for the next draw.",
         );
       }
       const stmts: any[] = [
@@ -2500,6 +2837,7 @@ export const Actions = {
           .where(eq(schema.rounds.id, round.id)),
         db.insert(schema.overrideLog).values({
           roundId: round.id,
+          game: args.game,
           digit: args.digit,
           createdAt: now,
         }),
@@ -2507,41 +2845,447 @@ export const Actions = {
       const [first, ...rest] = stmts;
       if (first) await db.batch([first, ...rest]);
       ctx.invalidateQueries();
-      return { ok: true, roundId: round.id, digit: args.digit };
+      return { ok: true, roundId: round.id, game: args.game, digit: args.digit };
     },
   }),
 
   clearOverride: defineAction({
     description:
-      "Admin: removes an armed swap from the current round so the auto logic applies again. Only inside the betting window.",
-    request: z.object({ token: z.string().min(1) }),
+      "Admin: removes an armed swap from one game's current draw so the auto logic applies again. Only inside the betting window.",
+    request: z.object({ token: z.string().min(1), game: gameShape }),
     response: z.object({
       ok: z.literal(true),
       roundId: z.number(),
+      game: gameShape,
       digit: z.number(),
     }),
     async handler(
       ctx,
       args,
-    ): Promise<{ ok: true; roundId: number; digit: number }> {
+    ): Promise<{ ok: true; roundId: number; game: GameId; digit: number }> {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
       const now = Date.now();
-      const round = await syncRounds(db, now);
+      const sync = await syncRounds(db, now);
+      const round = roundForGame(sync, args.game);
+      if (!round || sync.phase === "closed") {
+        throw new Error("Draws are closed.");
+      }
       if (now >= round.endsAt || round.status !== "open") {
         throw new Error(
-          "The betting window for this round has closed — the result is already locked.",
+          "The betting window for this draw has closed — the result is already locked.",
         );
       }
       if (round.overrideDigit === null) {
-        throw new Error("No swap is armed on this round.");
+        throw new Error("No swap is armed on this game for this draw.");
       }
       await db
         .update(schema.rounds)
         .set({ overrideDigit: null })
         .where(eq(schema.rounds.id, round.id));
       ctx.invalidateQueries();
-      return { ok: true, roundId: round.id, digit: round.overrideDigit };
+      return { ok: true, roundId: round.id, game: args.game, digit: round.overrideDigit };
+    },
+  }),
+
+  adjustBalance: defineAction({
+    description:
+      "Admin: adds an amount to, or sets, the Deposit Amount of one or more selected players at once (same amount added to ALL selected players in bulk). Only Deposit Amount is adjustable — Winning Amount is never edited directly. Every adjustment is recorded in walletTxns (kind admin_adjust) and in the balanceAdjustments audit table (previous/new Deposit Amount, mode, note, time), and each affected player gets an in-app notification. Per-adjustment cap ₹50,000. Requires an admin session.",
+    request: z.object({
+      token: z.string().min(1),
+      userIds: z
+        .array(z.number().int().positive())
+        .min(1, "Select at least one user"),
+      mode: z.enum(["add", "set"]),
+      amount: z
+        .number()
+        .int()
+        .min(0, "Amount cannot be negative")
+        .max(ADJUST_MAX, "One adjustment can move at most ₹50,000"),
+      note: z.string().trim().max(200).default(""),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      updated: z.number(),
+      mode: z.enum(["add", "set"]),
+      amount: z.number(),
+      adjustments: z.array(
+        z.object({
+          userId: z.number(),
+          phone: z.string(),
+          name: z.string(),
+          previousDeposit: z.number(),
+          newDeposit: z.number(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      if (args.mode === "add" && args.amount < 1) {
+        throw new Error("Enter an amount of at least ₹1 to add.");
+      }
+      const now = Date.now();
+      const ref = randomRef("adj");
+      const uniqueIds = [...new Set(args.userIds)];
+      const stmts: any[] = [];
+      const adjustments: {
+        userId: number;
+        phone: string;
+        name: string;
+        previousDeposit: number;
+        newDeposit: number;
+      }[] = [];
+      for (const userId of uniqueIds) {
+        const rows = await db
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.id, userId))
+          .limit(1);
+        const user = rows[0];
+        if (!user) continue;
+        const previousDeposit = user.depositBalance;
+        const newDeposit =
+          args.mode === "add" ? previousDeposit + args.amount : args.amount;
+        const delta = newDeposit - previousDeposit;
+        const newBalance = newDeposit + user.winningBalance;
+        adjustments.push({
+          userId: user.id,
+          phone: user.phone,
+          name: user.name,
+          previousDeposit,
+          newDeposit,
+        });
+        stmts.push(
+          db
+            .update(schema.users)
+            .set({ depositBalance: newDeposit, balance: newBalance })
+            .where(eq(schema.users.id, user.id)),
+          db.insert(schema.walletTxns).values({
+            userId: user.id,
+            kind: "admin_adjust",
+            amount: delta,
+            balanceAfter: newBalance,
+            depositAfter: newDeposit,
+            winningAfter: user.winningBalance,
+            ref,
+            note:
+              args.mode === "add"
+                ? `Admin added ₹${args.amount} to your Deposit Amount (was ₹${previousDeposit}, now ₹${newDeposit}).${args.note ? ` Note: ${args.note}` : ""} (Test mode — simulated test money, no real payment.)`
+                : `Admin set your Deposit Amount to ₹${newDeposit} (was ₹${previousDeposit}).${args.note ? ` Note: ${args.note}` : ""} (Test mode — simulated test money, no real payment.)`,
+            createdAt: now,
+          }),
+          db.insert(schema.balanceAdjustments).values({
+            userId: user.id,
+            mode: args.mode,
+            amount: args.amount,
+            previousDeposit,
+            newDeposit,
+            note: args.note,
+            ref,
+            createdAt: now,
+          }),
+          notifyStmt(
+            db,
+            user.id,
+            "account",
+            args.mode === "add"
+              ? `Admin added ₹${args.amount} to your Deposit Amount`
+              : `Admin set your Deposit Amount to ₹${newDeposit}`,
+            args.mode === "add"
+              ? `Your Deposit Amount went from ₹${previousDeposit} to ₹${newDeposit}. (Test mode — simulated test money.)`
+              : `Your Deposit Amount is now ₹${newDeposit} (was ₹${previousDeposit}). (Test mode — simulated test money.)`,
+            now,
+          ),
+        );
+      }
+      if (adjustments.length === 0) {
+        throw new Error("None of the selected users exist anymore.");
+      }
+      const [first, ...rest] = stmts;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        updated: adjustments.length,
+        mode: args.mode,
+        amount: args.amount,
+        adjustments,
+      };
+    },
+  }),
+
+  getMyPayCode: defineAction({
+    description:
+      "Returns the logged-in player's demo QR pay code: their test pay string (UPI ID when set, otherwise their mobile number, prefixed endingworld:test:) for receiving test money. Test mode only — the string encodes no password, token or real payment credential.",
+    request: z.object({ token: z.string().min(1) }),
+    response: z.object({
+      payString: z.string(),
+      identifier: z.string(),
+      upiId: z.string(),
+      phone: z.string(),
+      name: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await userForToken(db, args.token);
+      if (!user) throw new Error("Log in first to see your QR code.");
+      return {
+        payString: payStringFor(user),
+        identifier: user.upiId.trim() || user.phone,
+        upiId: user.upiId,
+        phone: user.phone,
+        name: user.name,
+      };
+    },
+  }),
+
+  getAdminPayCode: defineAction({
+    description:
+      "Returns the admin's demo QR pay code (the admin phone number, prefixed endingworld:test:), for receiving test money in the admin console, plus whether that number has a player wallet to receive into. Test mode only — no real payment credential is encoded. Requires an admin session.",
+    request: z.object({ token: z.string().min(1) }),
+    response: z.object({
+      payString: z.string(),
+      identifier: z.string(),
+      phone: z.string(),
+      hasPlayerAccount: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const phone = ADMIN_PHONE;
+      if (!phone) {
+        throw new Error("No admin phone is configured on the server.");
+      }
+      const rows = await db
+        .select()
+        .from(schema.users)
+        .where(eq(schema.users.phone, phone))
+        .limit(1);
+      return {
+        payString: `${QR_PAY_PREFIX}${phone}`,
+        identifier: phone,
+        phone,
+        hasPlayerAccount: rows.length > 0,
+      };
+    },
+  }),
+
+  qrSend: defineAction({
+    description:
+      "Player: simulates sending test money to another player by their QR pay string (scanned or typed in manually). Debits the sender's Deposit Amount only and credits the recipient's Deposit Amount; both sides get a walletTxns row (qr_send / qr_receive) and the transfer is logged in qrTransfers with a shared ref. No real money moves. Amount ₹1–₹50,000 per send. The sender cannot send to themselves.",
+    request: z.object({
+      token: z.string().min(1),
+      payString: z.string().trim().min(1).max(200),
+      amount: z
+        .number()
+        .int()
+        .min(1, "Enter an amount of at least ₹1")
+        .max(ADJUST_MAX, "One QR send can move at most ₹50,000"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      ref: z.string(),
+      amount: z.number(),
+      recipientName: z.string(),
+      recipientPhone: z.string(),
+      senderDepositBalance: z.number(),
+      recipientDepositBalance: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const now = Date.now();
+      const sender = await userForToken(db, args.token);
+      if (!sender) throw new Error("Log in first to send test money.");
+      const identifier = parsePayString(args.payString);
+      if (!identifier) {
+        throw new Error(
+          "That QR code is not an Ending World test pay code. Scan a player's Ending World QR code, or type their test pay string (endingworld:test:…).",
+        );
+      }
+      const recipient = await userForPayIdentifier(db, identifier);
+      if (!recipient) {
+        throw new Error(
+          "No player account matches that QR code. Check the code and try again.",
+        );
+      }
+      if (recipient.id === sender.id) {
+        throw new Error("You cannot send test money to yourself.");
+      }
+      if (sender.depositBalance < args.amount) {
+        throw new Error(
+          `Not enough in your Deposit Amount (₹${sender.depositBalance}) to send ₹${args.amount}. QR sends come from your Deposit Amount only — your Winning Amount cannot be sent.`,
+        );
+      }
+      const ref = randomRef("qr");
+      const senderDeposit = sender.depositBalance - args.amount;
+      const senderBalance = senderDeposit + sender.winningBalance;
+      const recipientDeposit = recipient.depositBalance + args.amount;
+      const recipientBalance = recipientDeposit + recipient.winningBalance;
+      const stmts: any[] = [
+        db
+          .update(schema.users)
+          .set({ depositBalance: senderDeposit, balance: senderBalance })
+          .where(eq(schema.users.id, sender.id)),
+        db
+          .update(schema.users)
+          .set({ depositBalance: recipientDeposit, balance: recipientBalance })
+          .where(eq(schema.users.id, recipient.id)),
+        db.insert(schema.walletTxns).values({
+          userId: sender.id,
+          kind: "qr_send",
+          amount: -args.amount,
+          balanceAfter: senderBalance,
+          depositAfter: senderDeposit,
+          winningAfter: sender.winningBalance,
+          ref,
+          note: `QR test send of ₹${args.amount} to ${recipient.name || recipient.phone} (simulated — no real money moved)`,
+          createdAt: now,
+        }),
+        db.insert(schema.walletTxns).values({
+          userId: recipient.id,
+          kind: "qr_receive",
+          amount: args.amount,
+          balanceAfter: recipientBalance,
+          depositAfter: recipientDeposit,
+          winningAfter: recipient.winningBalance,
+          ref,
+          note: `QR test receive of ₹${args.amount} from ${sender.name || sender.phone} (simulated — no real money moved)`,
+          createdAt: now,
+        }),
+        db.insert(schema.qrTransfers).values({
+          senderUserId: sender.id,
+          recipientUserId: recipient.id,
+          amount: args.amount,
+          payString: args.payString.trim(),
+          ref,
+          createdAt: now,
+        }),
+        notifyStmt(
+          db,
+          recipient.id,
+          "topup",
+          `Test money received: ₹${args.amount}`,
+          `${sender.name || sender.phone} sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${recipientDeposit}. (Simulated test money — no real payment.)`,
+          now,
+        ),
+        notifyStmt(
+          db,
+          sender.id,
+          "account",
+          `QR test send: ₹${args.amount}`,
+          `You sent ₹${args.amount} by QR to ${recipient.name || recipient.phone}. Your Deposit Amount is now ₹${senderDeposit}. (Simulated test money — no real payment.)`,
+          now,
+        ),
+      ];
+      const [first, ...rest] = stmts;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        ref,
+        amount: args.amount,
+        recipientName: recipient.name,
+        recipientPhone: recipient.phone,
+        senderDepositBalance: senderDeposit,
+        recipientDepositBalance: recipientDeposit,
+      };
+    },
+  }),
+
+  adminQrSend: defineAction({
+    description:
+      "Admin: simulates sending test money to a player by their QR pay string (scanned or typed in manually). The admin has no wallet to debit, so this credits the player's Deposit Amount only, logged as an admin adjustment (walletTxns kind admin_adjust + balanceAdjustments row, mode add) and as a QR transfer with a shared ref. No real money moves. Amount ₹1–₹50,000 per send. Requires an admin session.",
+    request: z.object({
+      token: z.string().min(1),
+      payString: z.string().trim().min(1).max(200),
+      amount: z
+        .number()
+        .int()
+        .min(1, "Enter an amount of at least ₹1")
+        .max(ADJUST_MAX, "One QR send can move at most ₹50,000"),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      ref: z.string(),
+      amount: z.number(),
+      recipientName: z.string(),
+      recipientPhone: z.string(),
+      recipientDepositBalance: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const now = Date.now();
+      const identifier = parsePayString(args.payString);
+      if (!identifier) {
+        throw new Error(
+          "That QR code is not an Ending World test pay code. Scan a player's Ending World QR code, or type their test pay string (endingworld:test:…).",
+        );
+      }
+      const recipient = await userForPayIdentifier(db, identifier);
+      if (!recipient) {
+        throw new Error(
+          "No player account matches that QR code. Check the code and try again.",
+        );
+      }
+      const ref = randomRef("qr");
+      const newDeposit = recipient.depositBalance + args.amount;
+      const newBalance = newDeposit + recipient.winningBalance;
+      const stmts: any[] = [
+        db
+          .update(schema.users)
+          .set({ depositBalance: newDeposit, balance: newBalance })
+          .where(eq(schema.users.id, recipient.id)),
+        db.insert(schema.walletTxns).values({
+          userId: recipient.id,
+          kind: "admin_adjust",
+          amount: args.amount,
+          balanceAfter: newBalance,
+          depositAfter: newDeposit,
+          winningAfter: recipient.winningBalance,
+          ref,
+          note: `Admin QR test send of ₹${args.amount} to your Deposit Amount (was ₹${recipient.depositBalance}, now ₹${newDeposit}). (Test mode — simulated test money, no real payment.)`,
+          createdAt: now,
+        }),
+        db.insert(schema.balanceAdjustments).values({
+          userId: recipient.id,
+          mode: "add",
+          amount: args.amount,
+          previousDeposit: recipient.depositBalance,
+          newDeposit,
+          note: "QR test send from admin",
+          ref,
+          createdAt: now,
+        }),
+        db.insert(schema.qrTransfers).values({
+          senderUserId: null,
+          recipientUserId: recipient.id,
+          amount: args.amount,
+          payString: args.payString.trim(),
+          ref,
+          createdAt: now,
+        }),
+        notifyStmt(
+          db,
+          recipient.id,
+          "topup",
+          `Test money received: ₹${args.amount}`,
+          `The admin sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${newDeposit}. (Simulated test money — no real payment.)`,
+          now,
+        ),
+      ];
+      const [first, ...rest] = stmts;
+      if (first) await db.batch([first, ...rest]);
+      ctx.invalidateQueries();
+      return {
+        ok: true as const,
+        ref,
+        amount: args.amount,
+        recipientName: recipient.name,
+        recipientPhone: recipient.phone,
+        recipientDepositBalance: newDeposit,
+      };
     },
   }),
 } satisfies ActionsModule;

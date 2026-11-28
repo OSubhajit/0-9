@@ -64,7 +64,19 @@ const app = new Elysia()
     exposeHeaders: ["content-type"],
     maxAge: 600,
   }))
-  .get("/health", async () => { await pool.query("SELECT 1"); return { ok: true, mode: "TEST_ONLY" }; })
+  .get("/health", async () => {
+    await pool.query("SELECT 1");
+    // Diagnostic fields only: the deployed commit and how many CORS
+    // origins are configured. No secret values are exposed here.
+    // This proves which build Railway is actually running, so a stale
+    // deployment cannot be mistaken for the fixed one.
+    return {
+      ok: true,
+      mode: "TEST_ONLY",
+      commit: (process.env.RAILWAY_GIT_COMMIT_SHA ?? process.env.VERCEL_GIT_COMMIT_SHA ?? "unknown").slice(0, 7),
+      corsOrigins: allowedOrigins.length,
+    };
+  })
   .post("/api/actions/:action", async ({ params, body, set, request }) => {
     const actionName = params.action;
     const action = Actions[actionName as keyof typeof Actions] as any;
