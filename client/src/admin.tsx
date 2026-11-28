@@ -99,50 +99,72 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
   }, [state.isError, onExit]);
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div>
+      <div
+        style={{
+          maxWidth: 1180,
+          margin: "0 auto 10px",
+          display: "flex",
+          alignItems: "center",
+          justifyContent: "space-between",
+          gap: 12,
+        }}
+      >
+        <p
+          style={{
+            fontSize: 12,
+            fontWeight: 800,
+            letterSpacing: 2,
+            color: "#422006",
+            textTransform: "uppercase",
+            margin: 0,
+          }}
+        >
+          Test mode · Admin console
+        </p>
+        <button
+          type="button"
+          onClick={() => {
+            api.adminLogout({ token }).catch(() => undefined);
+            onExit();
+          }}
+          className="btn-login"
+        >
+          Log out
+        </button>
+      </div>
 
-      <main className="mx-auto w-full max-w-5xl px-4 pb-10">
-        {/* Ending World header (compact admin variant). */}
-        <EndingWorldBanner
-          nextDraw=""
-          todayDate=""
-          nowTime=""
-          timeToDraw=""
-          drawsOpen={false}
-          onResultChart={() => undefined}
-          onFreeAccount={() => undefined}
-          onUserLogin={() => undefined}
-          onHowToPlay={() => undefined}
-          compact
-        />
-        <div className="flex items-center justify-between gap-3 pt-4">
-          <p className="text-xs font-semibold tracking-widest text-[var(--accent)] uppercase">
-            Test mode · Admin console
-          </p>
-          <button
-            type="button"
-            onClick={() => {
-              api.adminLogout({ token }).catch(() => undefined);
-              onExit();
-            }}
-            className="border border-[var(--border)] px-3 py-1 text-sm text-[var(--dim)]"
-          >
-            Log out
-          </button>
-        </div>
-
-        {state.isPending ? (
-          <p className="py-16 text-center text-sm text-[var(--dim)]">
+      {state.isPending ? (
+        <main className="board" aria-label="Admin panel">
+          <EndingWorldBanner
+            nextDraw=""
+            todayDate=""
+            nowTime=""
+            timeToDraw=""
+            drawsOpen={false}
+            compact
+          />
+          <p style={{ padding: "48px 16px", textAlign: "center", color: "#fff" }}>
             Connecting to the game engine…
           </p>
-        ) : state.isError || !state.data ? (
-          <p className="py-16 text-center text-sm text-[var(--danger)]">
+        </main>
+      ) : state.isError || !state.data ? (
+        <main className="board" aria-label="Admin panel">
+          <EndingWorldBanner
+            nextDraw=""
+            todayDate=""
+            nowTime=""
+            timeToDraw=""
+            drawsOpen={false}
+            compact
+          />
+          <p style={{ padding: "48px 16px", textAlign: "center", color: "#fda4af" }}>
             Could not load the console. Check your connection and reload.
           </p>
-        ) : (
-          <Console token={token} data={normalizeAdminState(state.data)!} />
-        )}
-      </main>
+        </main>
+      ) : (
+        <Console token={token} data={normalizeAdminState(state.data)!} />
+      )}
     </div>
   );
 }
@@ -191,7 +213,8 @@ function useCountdown(data: AdminState) {
 
 function Console(props: { token: string; data: AdminState }) {
   const { data } = props;
-  const { seconds, mmss, fraction } = useCountdown(data);
+  const { seconds, mmss } = useCountdown(data);
+  const [chartOpen, setChartOpen] = useState(false);
   const totalEntries = (data.games ?? []).reduce(
     (a, g) => a + (g.round?.totalEntries ?? 0),
     0,
@@ -203,76 +226,109 @@ function Console(props: { token: string; data: AdminState }) {
 
   return (
     <>
-      {/* Live draw — one shared draw for all three games */}
-      <section aria-label="Live draw" className="mt-4">
-        <div className="flex flex-wrap items-end justify-between gap-3">
-          <div>
-            <h1 className="font-display text-2xl font-bold">
-              Draw {data.drawId ?? "—"}
-            </h1>
-            <p className="text-sm text-[var(--dim)]">
-              {data.phase === "betting"
-                ? "Betting open — entries are coming in"
-                : data.phase === "locked"
-                  ? "Betting locked — draw in a moment"
-                  : data.phase === "result"
-                    ? "Draw done — result on display"
-                    : "Draws closed — next draw 09:00 AM IST"}
+      {/* Preview admin board: live cards fed by the same shared
+          rounds the players bet on. No Publish/Hold buttons: the server
+          has no publish or hold action — results settle automatically at
+          the draw time, and swaps are armed per game below. */}
+      <main className="board" aria-label="Admin panel">
+        <EndingWorldBanner
+          nextDraw={data.drawId ?? "—"}
+          todayDate=""
+          nowTime=""
+          timeToDraw={mmss}
+          drawsOpen={data.phase !== "closed"}
+          compact
+        />
+        <div className="board-head">
+          <span>🛠 ADMIN PANEL</span>
+          <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
+            <span className="sub">Same shared draw as the Player view • Test mode</span>
+            <span className="badge dark">ADMIN VIEW</span>
+          </span>
+        </div>
+        <div className="admin-body">
+          <div className="admin-card">
+            <h3>CURRENT DRAW — SHARED WITH PLAYER</h3>
+            <div className="kv"><span>Draw</span><b>{data.drawId ?? "—"}</b></div>
+            <div className="kv"><span>Countdown (same as player)</span><b>{data.phase === "closed" ? "—" : mmss}</b></div>
+            <div className="kv"><span>Status</span><b>{data.phase === "betting" ? "Betting Open" : data.phase === "locked" ? "Betting Closed (2-min lock)" : data.phase === "result" ? "Result showing" : "Closed — Night"}</b></div>
+            <div className="kv"><span>Window</span><b>9:00 AM – 9:00 PM • Every 30 mins</b></div>
+            <div className="kv"><span>Total draws today</span><b>25 draws</b></div>
+          </div>
+          <div className="admin-card">
+            <h3>LIVE TOTALS — FROM PLAYER SIDE</h3>
+            <div className="kv"><span>Total Qty (all games)</span><b>{totalEntries}</b></div>
+            <div className="kv"><span>Total Amount</span><b>₹{totalPool}</b></div>
+            <div className="kv"><span>7 SANGAM / CHETAK / SUPER</span><b>{(data.games ?? []).map((g) => g.round?.totalEntries ?? 0).join(" / ")}</b></div>
+            <div className="kv"><span>Last Result (synced)</span><b>{data.lastResult ? `${GAME_NAMES[data.lastResult.game] ?? data.lastResult.game} ${data.lastResult.finalDigit ?? "—"}` : "—"}</b></div>
+          </div>
+          <div className="admin-card">
+            <h3>💰 GAME MONEY — RECEIVED FROM PLAYERS</h3>
+            <div className="kv"><span>Received this draw (player payments)</span><b>₹{totalPool}</b></div>
+            <div className="kv"><span>Total pool, all time</span><b>₹{data.totals.totalPoolAllTime}</b></div>
+            <div className="kv"><span>In player wallets</span><b>₹{data.totals.walletTotal}</b></div>
+            <div className="kv"><span>Latest test withdrawal</span><b>{data.withdrawals[0] ? `₹${data.withdrawals[0].amount} → ${data.withdrawals[0].upiId}` : "—"}</b></div>
+            <p style={{ fontSize: 12, margin: "6px 0 0", lineHeight: 1.5 }}>
+              Every amount a player pays for a bet lands here automatically — admin manages the full game amount from this panel.
             </p>
           </div>
-          <div className="text-right">
-            <p
-              className={`font-display mono text-6xl leading-none font-bold ${
-                data.phase === "betting"
-                  ? "text-[var(--accent)]"
-                  : "text-[var(--win)]"
-              }`}
-              aria-label={`${seconds} seconds remaining in this phase`}
-            >
-              {data.phase === "closed" ? "—" : mmss}
-            </p>
-            <p className="mt-1 text-xs text-[var(--dim)]">
-              {data.phase === "betting"
-                ? "until betting locks (2 min before draw)"
-                : data.phase === "locked"
-                  ? "until the draw"
-                  : data.phase === "result"
-                    ? "until the next draw opens"
-                    : "until draws reopen"}
+          <div className="admin-card wide">
+            <h3>👥 PLAYER ACCOUNTS — ADD / EDIT AMOUNT (ADMIN ONLY)</h3>
+            <UsersSection token={props.token} data={data} />
+            <p style={{ fontSize: 12, margin: "6px 0 0", lineHeight: 1.5 }}>
+              Type an amount on any player → <b style={{ color: "#fff" }}>Add</b> increases Deposit, <b style={{ color: "#fff" }}>Set</b> replaces it. Only admin can edit amounts — players cannot.
             </p>
           </div>
-        </div>
-
-        <div
-          className="mt-3 h-2 w-full bg-[var(--surface-2)]"
-          role="progressbar"
-          aria-valuemin={0}
-          aria-valuemax={100}
-          aria-valuenow={Math.round(fraction * 100)}
-          aria-label="Time left in this phase"
-        >
-          <div
-            className={`h-full ${data.phase === "betting" ? "bg-[var(--accent)]" : "bg-[var(--win)]"}`}
-            style={{ width: `${fraction * 100}%` }}
-          />
-        </div>
-
-        <div className="mono mt-4 grid grid-cols-2 gap-2 text-center sm:grid-cols-2">
-          <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">{totalEntries}</p>
-            <p className="text-xs text-[var(--dim)]">entries so far, all games</p>
+          <div className="admin-card">
+            <h3>📷 QR — SEND &amp; RECEIVE AMOUNT (ADMIN)</h3>
+            <AdminQrSection token={props.token} />
           </div>
-          <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">₹{totalPool}</p>
-            <p className="text-xs text-[var(--dim)]">pool so far (₹10 / entry)</p>
+          <div className="admin-card">
+            <h3>SYNC LOG</h3>
+            <div className="log">
+              {(() => {
+                const entries = [
+                  ...(data.overrideLog ?? []).map((l) => ({
+                    at: l.createdAt,
+                    text: `Swap armed — ${GAME_NAMES[l.game] ?? l.game} draw #${l.roundId} → digit ${l.digit}`,
+                  })),
+                  ...(data.balanceAdjustments ?? []).map((a) => ({
+                    at: a.createdAt,
+                    text: `${a.mode === "add" ? "Added" : "Set"} ₹${a.amount} ${a.mode === "add" ? "to" : "for"} ${a.name || a.phone} (Deposit ₹${a.previousDeposit} → ₹${a.newDeposit})`,
+                  })),
+                ].sort((x, y) => y.at - x.at).slice(0, 6);
+                if (entries.length === 0) {
+                  return (
+                    <div>
+                      <span>—</span>
+                      <em style={{ fontStyle: "normal" }}>Admin connected • Same Draw ID as Player</em>
+                    </div>
+                  );
+                }
+                return entries.map((e, i) => (
+                  <div key={i}>
+                    <span>{fmtTime(e.at)}</span>
+                    <em style={{ fontStyle: "normal" }}>{e.text}</em>
+                  </div>
+                ));
+              })()}
+            </div>
           </div>
+          <div className="admin-actions" style={{ gridColumn: "1/-1" }}>
+            <button className="btn-admin full" type="button" onClick={() => setChartOpen(true)}>
+              View Full Day Chart — 25 Draws
+            </button>
+          </div>
+          <p className="admin-note">
+            In production both sides read <b>one draw record</b> from the server. Changing time/result in Admin instantly reflects on Player — no manual refresh.
+          </p>
         </div>
-        <p className="mt-2 text-xs text-[var(--dim)]">
-          Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Same draw ID,
-          timer and results as the Player view.
-        </p>
-      </section>
+      </main>
 
+      {/* Per-game live counts + swap panels, and the rest of the console,
+          in a second board below. */}
+      <div className="board">
+        <div style={{ background: "#fff", padding: "16px 18px 20px" }}>
       {(data.games ?? []).map((g) => {
         const round = g.round;
         if (!round) return null;
@@ -375,9 +431,6 @@ function Console(props: { token: string; data: AdminState }) {
 
       <AdminLastResultsSection data={data} />
 
-      <UsersSection token={props.token} data={data} />
-
-      <AdminQrSection token={props.token} />
 
       <BroadcastPanel token={props.token} data={data} />
 
@@ -458,6 +511,14 @@ function Console(props: { token: string; data: AdminState }) {
           </ul>
         )}
       </section>
+        </div>
+      </div>
+      {chartOpen && (
+        <AdminChartModal
+          results={data.lastResults}
+          onClose={() => setChartOpen(false)}
+        />
+      )}
     </>
   );
 }
@@ -2085,5 +2146,100 @@ function SwapPanel(props: {
         </p>
       )}
     </section>
+  );
+}
+
+// Full-day result chart (admin): Draw Time × the three games, latest
+// highlighted. Groups the last-100 results by their 30-minute IST draw
+// slot (settledAt falls just after the draw time).
+function AdminChartModal(props: {
+  results: AdminState["lastResults"];
+  onClose: () => void;
+}) {
+  const games: ("sangam" | "chetak" | "super")[] = ["sangam", "chetak", "super"];
+  const slotKey = (ms: number) => {
+    const parts = new Intl.DateTimeFormat("en-IN", {
+      timeZone: "Asia/Kolkata",
+      year: "numeric",
+      month: "2-digit",
+      day: "2-digit",
+      hour: "numeric",
+      minute: "numeric",
+      hour12: false,
+    }).formatToParts(new Date(ms));
+    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value ?? 0);
+    const mins = (get("hour") % 24) * 60 + get("minute");
+    const slot = Math.floor(mins / 30) * 30;
+    return `${get("year")}-${get("month")}-${get("day")} ${slot}`;
+  };
+  const slotLabel = (key: string) => {
+    const slot = Number(key.split(" ")[1]);
+    const h = Math.floor(slot / 60);
+    const m = slot % 60;
+    const ap = h >= 12 ? "PM" : "AM";
+    const hh = h % 12 === 0 ? 12 : h % 12;
+    return `${hh}:${String(m).padStart(2, "0")} ${ap}`;
+  };
+  const bySlot = new Map<string, AdminState["lastResults"]>();
+  for (const r of props.results) {
+    if (!r.settledAt) continue;
+    const k = slotKey(r.settledAt);
+    const list = bySlot.get(k) ?? [];
+    list.push(r);
+    bySlot.set(k, list);
+  }
+  const rows = [...bySlot.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
+  return (
+    <div className="modal-veil open" role="dialog" aria-modal="true" aria-label="Result chart">
+      <div className="modal">
+        <header>
+          <span>RESULT CHART — TODAY</span>
+          <button type="button" aria-label="Close" onClick={props.onClose}>
+            &times;
+          </button>
+        </header>
+        <div className="mbody">
+          {rows.length === 0 ? (
+            <p style={{ margin: 0 }}>
+              No draws declared yet today — first draw is <b>9:00 AM</b>{" "}
+              (betting opens 8:33 AM). The chart fills in as each of
+              today&apos;s 25 draws declares.
+            </p>
+          ) : (
+            <>
+              <table className="chart-table">
+                <thead>
+                  <tr>
+                    <th>Draw Time</th>
+                    <th>7 SANGAM</th>
+                    <th>7 CHETAK</th>
+                    <th>7 SUPER</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {rows.map(([key, rs], i) => (
+                    <tr key={key} className={i === 0 ? "latest" : undefined}>
+                      <td>{slotLabel(key)}</td>
+                      {games.map((g) => (
+                        <td key={g}>
+                          {rs.find((r) => r.game === g)?.winningDigit ?? "—"}
+                        </td>
+                      ))}
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              <p style={{ margin: "10px 0 0", fontSize: 13, color: "#64748b" }}>
+                Today&apos;s draws only — 30-minute slots, 9:00 AM to 9:00 PM
+                (25 draws). Latest declared draw is highlighted.
+              </p>
+            </>
+          )}
+          <button type="button" onClick={props.onClose} className="btn-modal">
+            Close
+          </button>
+        </div>
+      </div>
+    </div>
   );
 }

@@ -1,97 +1,166 @@
-// ENDING WORLD dashboard theme — shared by the Player site and the
-// Admin console. This is the look from the Ending World dashboard
-// (gold felt, navy banner, card suits / dice / roulette / poker chips,
-// four live draw pills, teal login bar, orange action buttons, and the
-// approved spinning poker-table login animation). It is presentation
-// only: every flow underneath (OTP, choice, wallet, QR, 30-min draws)
-// is unchanged.
+// ENDING WORLD banner + info strip — the regenerated preview's exact
+// layout (gold radial body, navy banner with card-suit arch, two red
+// dice, roulette wheel, poker chips, gradient ENDING WORLD title,
+// tagline, and the four live info boxes). Presentation only: every
+// value underneath is live server data passed in as props.
+// The approved spinning poker-table login animation is unchanged.
 import type { CSSProperties } from "react";
+
+const WHEEL_NUMS = [0, 32, 15, 19, 4, 21, 2, 25, 17, 34, 6, 27, 13, 36, 11, 30, 8, 23];
+const WHEEL_COLS = ["#1d8a4e", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d", "#15151f", "#c0272d"];
+
+function RouletteWheel() {
+  const step = 360 / WHEEL_NUMS.length;
+  const pockets = WHEEL_NUMS.map((n, i) => {
+    const a1 = ((i * step - 90) * Math.PI) / 180;
+    const a2 = (((i + 1) * step - 90) * Math.PI) / 180;
+    const am = (((i + 0.5) * step - 90) * Math.PI) / 180;
+    const d = `M100 100 L${100 + 88 * Math.cos(a1)} ${100 + 88 * Math.sin(a1)} A88 88 0 0 1 ${100 + 88 * Math.cos(a2)} ${100 + 88 * Math.sin(a2)} Z`;
+    return (
+      <g key={n}>
+        <path d={d} fill={WHEEL_COLS[i]} stroke="#94a3b8" strokeWidth="1" />
+        <text
+          x={100 + 76 * Math.cos(am)}
+          y={100 + 76 * Math.sin(am) + 3}
+          fill="#fff"
+          fontSize="9"
+          textAnchor="middle"
+        >
+          {n}
+        </text>
+      </g>
+    );
+  });
+  return (
+    <svg className="wheel" viewBox="0 0 200 200" aria-hidden="true">
+      <circle cx="100" cy="100" r="98" fill="#94a3b8" />
+      <circle cx="100" cy="100" r="90" fill="#1a365d" />
+      <g>{pockets}</g>
+      <circle cx="100" cy="100" r="52" fill="#fef3c7" />
+      <circle cx="100" cy="100" r="52" fill="none" stroke="#92400e" strokeWidth="2" />
+      <g stroke="#92400e" strokeWidth="3">
+        <line x1="100" y1="52" x2="100" y2="148" />
+        <line x1="52" y1="100" x2="148" y2="100" />
+        <line x1="66" y1="66" x2="134" y2="134" />
+        <line x1="134" y1="66" x2="66" y2="134" />
+      </g>
+      <circle cx="100" cy="100" r="13" fill="#fff" stroke="#92400e" strokeWidth="2" />
+    </svg>
+  );
+}
+
+function ChipDefs() {
+  return (
+    <svg width="0" height="0" style={{ position: "absolute" }} aria-hidden="true">
+      <defs>
+        <g id="chip-red">
+          <circle cx="35" cy="35" r="33" fill="#c0272d" />
+          <circle cx="35" cy="35" r="33" fill="none" stroke="#fff" strokeWidth="7" strokeDasharray="9 7.3" />
+          <circle cx="35" cy="35" r="21" fill="#fff" />
+          <text x="35" y="44" textAnchor="middle" fontSize="24" fill="#c0272d" fontFamily="Georgia,serif">&#9829;</text>
+        </g>
+        <g id="chip-green">
+          <circle cx="35" cy="35" r="33" fill="#1d8a4e" />
+          <circle cx="35" cy="35" r="33" fill="none" stroke="#fff" strokeWidth="7" strokeDasharray="9 7.3" />
+          <circle cx="35" cy="35" r="21" fill="#fff" />
+          <text x="35" y="44" textAnchor="middle" fontSize="24" fill="#1d8a4e" fontFamily="Georgia,serif">&#9824;</text>
+        </g>
+        <g id="chip-blue">
+          <circle cx="35" cy="35" r="33" fill="#2470c2" />
+          <circle cx="35" cy="35" r="33" fill="none" stroke="#fff" strokeWidth="7" strokeDasharray="9 7.3" />
+          <circle cx="35" cy="35" r="21" fill="#fff" />
+          <text x="35" y="44" textAnchor="middle" fontSize="24" fill="#2470c2" fontFamily="Georgia,serif">&#9830;</text>
+        </g>
+      </defs>
+    </svg>
+  );
+}
+
+function Dice() {
+  return (
+    <svg width="104" height="52" viewBox="0 0 104 52">
+      <g transform="rotate(-10 26 26)">
+        <rect x="3" y="3" width="46" height="46" rx="8" fill="#d92323" stroke="#8f1010" strokeWidth="2" />
+        <circle cx="15" cy="15" r="5" fill="#fff" />
+        <circle cx="37" cy="15" r="5" fill="#fff" />
+        <circle cx="26" cy="26" r="5" fill="#fff" />
+        <circle cx="15" cy="37" r="5" fill="#fff" />
+        <circle cx="37" cy="37" r="5" fill="#fff" />
+      </g>
+      <g transform="rotate(12 78 26)">
+        <rect x="55" y="3" width="46" height="46" rx="8" fill="#d92323" stroke="#8f1010" strokeWidth="2" />
+        <circle cx="67" cy="15" r="5" fill="#fff" />
+        <circle cx="89" cy="37" r="5" fill="#fff" />
+      </g>
+    </svg>
+  );
+}
 
 export function EndingWorldBanner(props: {
   nextDraw: string;
+  nextDrawSub?: string;
   todayDate: string;
   nowTime: string;
+  windowStatus?: string;
   timeToDraw: string;
+  drawNoLabel?: string;
   drawsOpen: boolean;
-  onResultChart: () => void;
-  onFreeAccount: () => void;
-  onUserLogin: () => void;
-  onHowToPlay: () => void;
   compact?: boolean;
 }) {
   return (
-    <div className="mt-3">
-      {/* Navy banner: card-suit arch, dice, roulette, chips, big title. */}
-      <header className="ew-banner relative overflow-hidden rounded-lg px-3 py-4 text-center">
-        <p
-          aria-hidden="true"
-          className="text-xl tracking-[0.5em] text-white/90"
-        >
-          <span className="text-white">♠</span>{" "}
-          <span className="text-red-400">♥</span>{" "}
-          <span className="text-red-400">♦</span>{" "}
-          <span className="text-white">♣</span>
-        </p>
-        <h1 className="ew-banner-title font-display text-4xl leading-none sm:text-5xl">
-          ENDING WORLD
-        </h1>
-        <p className="mt-1 text-xs font-bold tracking-[0.3em] text-white/85">
-          7 SANGAM · 7 CHETAK · 7 SUPER
-        </p>
-        <p className="mt-1 text-[11px] font-bold tracking-[0.25em] text-white/70">
-          ♦ DICE · ROULETTE · POKER CHIPS ♦
-        </p>
-        {props.compact && (
-          <p className="mt-1 text-xs font-bold tracking-[0.3em] text-[#ffd94d]">
-            ADMIN CONSOLE · TEST MODE
-          </p>
-        )}
-      </header>
+    <>
+      <ChipDefs />
+      <div className="banner">
+        <RouletteWheel />
+        <div className="chips left" aria-hidden="true">
+          <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg width="78" height="78" viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg width="62" height="62" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+        </div>
+        <div className="chips right" aria-hidden="true">
+          <svg width="62" height="62" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg width="78" height="78" viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+        </div>
+        <div className="arch" aria-hidden="true">
+          <div className="suits">
+            <span className="r">&#9830;</span>
+            <span className="k">&#9824;</span>
+            <span className="r">&#9829;</span>
+            <span className="k">&#9827;</span>
+          </div>
+          <Dice />
+        </div>
+        <div className="brand">ENDING WORLD</div>
+        <div className="tagline">7 SANGAM &nbsp;•&nbsp; 7 CHETAK &nbsp;•&nbsp; 7 SUPER</div>
+      </div>
 
       {!props.compact && (
-        <>
-          {/* Four live draw pills. */}
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <div className="ew-pill rounded-md bg-[#122a7a] px-2 py-2 text-center text-white">
-              <p className="text-[10px] font-bold tracking-widest text-[#ffd94d]">
-                NEXT DRAW
-              </p>
-              <p className="mono mt-0.5 text-[13px] leading-tight font-bold">
-                {props.nextDraw}
-              </p>
-            </div>
-            <div className="ew-pill rounded-md bg-[#0e7c7b] px-2 py-2 text-center text-white">
-              <p className="text-[10px] font-bold tracking-widest text-white/85">
-                TODAY DATE
-              </p>
-              <p className="mono mt-0.5 text-[13px] leading-tight font-bold">
-                {props.todayDate}
-              </p>
-            </div>
-            <div className="ew-pill rounded-md bg-[#b45309] px-2 py-2 text-center text-white">
-              <p className="text-[10px] font-bold tracking-widest text-white/85">
-                NOW TIME
-              </p>
-              <p className="mono mt-0.5 text-[13px] leading-tight font-bold">
-                {props.nowTime}
-              </p>
-            </div>
-            <div className="ew-pill rounded-md bg-[#15803d] px-2 py-2 text-center text-white">
-              <p className="text-[10px] font-bold tracking-widest text-white/85">
-                TIME TO DRAW
-              </p>
-              <p className="mono mt-0.5 text-[13px] leading-tight font-bold">
-                {props.drawsOpen ? props.timeToDraw : "CLOSED"}
-              </p>
-            </div>
+        <section className="infostrip" aria-label="Draw information">
+          <div className="infobox ib-yellow">
+            <div className="lab">Next Draw Time</div>
+            <div className="val">{props.nextDraw}</div>
+            <div className="sub">{props.nextDrawSub ?? "Every 30 mins"}</div>
           </div>
-
-      {/* The four orange action buttons live in the footer nav below
-          the login bar (RESULT CHART / FREE ACCOUNT / USER LOGIN /
-          HOW TO PLAY) — the banner carries only the pills. */}
-    </>
+          <div className="infobox ib-green">
+            <div className="lab">Today Date</div>
+            <div className="val">{props.todayDate}</div>
+            <div className="sub">Betting opens 8:33 AM • Draws 9 AM–9 PM</div>
+          </div>
+          <div className="infobox ib-sky">
+            <div className="lab">Now Time</div>
+            <div className="val">{props.nowTime}</div>
+            <div className="sub">{props.windowStatus ?? (props.drawsOpen ? "Betting open" : "Draws closed")}</div>
+          </div>
+          <div className="infobox ib-rose">
+            <div className="lab">Time To Draw</div>
+            <div className="val">{props.drawsOpen ? props.timeToDraw : "—"}</div>
+            <div className="sub">{props.drawNoLabel ?? "Draw # — of 25 today"}</div>
+          </div>
+        </section>
       )}
-    </div>
+    </>
   );
 }
 
