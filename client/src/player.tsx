@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { QrPanel } from "./qr";
+import { EndingWorldBanner, PokerTableIntro } from "./endingworld";
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -21,6 +22,43 @@ const GAME_NAMES: Record<string, string> = {
   chetak: "7 CHETAK",
   super: "7 SUPER",
 };
+
+// Backward compatibility with the older single-round backend: that
+// server's getState has no `games` array — it returns one `round` with
+// the 20-second cycle. The deployed frontend must never crash on that
+// shape: `data?.games[0]` throws
+// "TypeError: Cannot read properties of undefined (reading '0')" the
+// moment getState resolves, and with no error boundary React unmounts
+// the whole app, leaving a totally blank page right after login. So
+// adapt the old payload into the three-game shape (the single round
+// shows as 7 SANGAM) instead of assuming `games` exists. A payload
+// that already has `games` passes through untouched.
+function normalizePlayerState(raw: unknown): State | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (Array.isArray(r.games)) return raw as State;
+  const round = (r.round ?? null) as Record<string, unknown> | null;
+  const game = {
+    game: "sangam",
+    name: "7 SANGAM",
+    sub: "GOLDEN STAR",
+    round: round
+      ? { ...round, drawAt: (round.endsAt as number | undefined) ?? 0 }
+      : null,
+    myEntries: (r.myEntries as State["games"][number]["myEntries"]) ?? [],
+    lastResult: (r.lastResult as State["games"][number]["lastResult"]) ?? null,
+  };
+  return {
+    ...(r as unknown as State),
+    games: [game],
+    drawId: round ? `ROUND ${String(round.id ?? "—")}` : null,
+    drawAt: (round?.endsAt as number | undefined) ?? null,
+    nextDrawAt:
+      (round?.resultEndsAt as number | undefined) ?? Date.now() + 23_000,
+    phase: (r.phase as State["phase"]) ?? "betting",
+    history: (r.history as State["history"]) ?? [],
+  } as State;
+}
 
 function inr(n: number): string {
   return `₹${n.toLocaleString("en-IN")}`;
@@ -154,11 +192,14 @@ export function PlayerApp(props: {
     queryClient.invalidateQueries();
   };
 
-  const data = state.data;
+  // Normalised above: an older backend's single-round payload is
+  // adapted into the three-game shape, so `games` is always an array
+  // here and can never throw on `games[0]`.
+  const data = normalizePlayerState(state.data);
   // One shared draw slot for all three games: same draw ID, same timer,
   // same phase. The first game's round carries the shared times.
   const phase = data?.phase ?? "betting";
-  const firstRound = data?.games[0]?.round ?? null;
+  const firstRound = data?.games?.[0]?.round ?? null;
   const phaseEndMs =
     phase === "betting"
       ? (firstRound?.endsAt ?? 0)
@@ -193,6 +234,23 @@ export function PlayerApp(props: {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
 
       <main className="mx-auto w-full max-w-2xl px-4 pb-10">
+        {/* Ending World dashboard header: navy banner, live draw pills,
+            orange action buttons. */}
+        <EndingWorldBanner
+          nextDraw={data?.drawId ?? "—"}
+          todayDate={dateOf(Date.now())}
+          nowTime={timeOf(serverNow)}
+          timeToDraw={mmss}
+          drawsOpen={data?.phase !== "closed"}
+          onResultChart={() =>
+            document
+              .getElementById("last-results")
+              ?.scrollIntoView({ behavior: "smooth" })
+          }
+          onFreeAccount={() => setTab("profile")}
+          onUserLogin={() => setTab("profile")}
+          onHowToPlay={() => setTab("about")}
+        />
         {/* Test mode banner — this build never touches real money. */}
         <div className="mt-3 border border-[var(--accent)] bg-[var(--surface)] px-3 py-2">
           <p className="mono text-xs font-bold tracking-widest text-[var(--accent)]">
@@ -206,7 +264,7 @@ export function PlayerApp(props: {
 
         {!user ? (
           <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
-            <p className="text-base font-bold">Number Game 0–9</p>
+            <p className="text-base font-bold">Ending World</p>
             <p className="mt-1 text-sm text-[var(--dim)]">
               {!termsAccepted
                 ? "Please read and accept the Terms and Conditions to continue."
@@ -664,6 +722,14 @@ function AuthModal(props: {
 
   return (
     <ModalShell label={mode === "signup" ? "Sign up" : "Log in"}>
+      {/* Approved spinning poker-table login animation (fast, ~2.2s):
+          table spins in, cards deal and flip, then the login card rises
+          in the lower half. */}
+      <PokerTableIntro />
+      <div
+        className="ew-login-rise"
+        style={{ animationDelay: "1.9s" }}
+      >
       {mode === "signup" ? (
         <SignupForm
           onLoggedIn={props.onLoggedIn}
@@ -678,6 +744,7 @@ function AuthModal(props: {
           onForgotPassword={() => setShowReset(true)}
         />
       )}
+      </div>
     </ModalShell>
   );
 }
@@ -1764,7 +1831,7 @@ function LastResultsSection(props: {
 }) {
   const count = props.results.length;
   return (
-    <section aria-label="Last results" className="mt-3">
+    <section id="last-results" aria-label="Last results" className="mt-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
           LAST RESULTS
