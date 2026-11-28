@@ -1,3 +1,4 @@
+@import url("https://fonts.googleapis.com/css2?family=Titan+One&family=Stardos+Stencil:wght@400;700&display=swap");
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
 
@@ -23,21 +24,30 @@
 }
 
 :root {
-  /* Arcade-terminal dark theme in both system modes: the game screen is a
-     betting terminal, and the brief commits to this palette outright. */
-  color-scheme: dark;
-  --bg: #0b100e;
-  --surface: #141a16;
-  --surface-2: #1a221c;
-  --text: #f2efe6;
-  --dim: #9aa79d;
-  --border: #263028;
+  /* ENDING WORLD theme: gold table felt, navy banner, cream cards.
+     The same --bg/--surface/--text variable names the components
+     already use, re-pointed at the dashboard palette, so every panel,
+     tab and button restyles together. */
+  color-scheme: light;
+  --bg: #f2b705;
+  --bg-2: #e8a90c;
+  --surface: #fffdf4;
+  --surface-2: #ffedb8;
+  --text: #1a2340;
+  --dim: #5a6478;
+  --border: #c99700;
   --accent: #f5b301;
   --accent-ink: #1a1402;
   /* Alias used by the Admin view for text on the amber accent. */
   --accent-text: #1a1402;
-  --win: #2fd67a;
-  --danger: #ff5a4e;
+  --win: #0a7d3c;
+  --danger: #c81e1e;
+  --navy: #0b1e5b;
+  --navy-2: #122a7a;
+  --teal: #0e7c7b;
+  --orange: #f97316;
+  --orange-2: #ea580c;
+  --gold-deep: #b98a00;
   --radius: 10px;
   --space-surface: var(--surface);
   --space-surface-alt: var(--surface-2);
@@ -46,17 +56,32 @@
   --space-accent: var(--accent);
 }
 
+/* Gold felt page background. */
+body {
+  background:
+    radial-gradient(1200px 500px at 50% -10%, #ffd94d 0%, transparent 60%),
+    linear-gradient(180deg, #f7c948 0%, #f2b705 45%, #e8a90c 100%);
+  background-attachment: fixed;
+}
+
 .mono {
   font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
     "Liberation Mono", monospace;
   font-variant-numeric: tabular-nums;
 }
 
-/* Display headings in the Admin view use the same terminal mono stack. */
+/* Display headings: the Ending World banner face (Titan One / Stardos
+   Stencil when the font CDN loads, heavy system fallback offline). */
 .font-display {
-  font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas,
-    "Liberation Mono", monospace;
-  font-variant-numeric: tabular-nums;
+  font-family: "Titan One", "Stardos Stencil", "Arial Black", Impact,
+    sans-serif;
+  letter-spacing: 0.04em;
+}
+
+.font-stencil {
+  font-family: "Stardos Stencil", "Titan One", "Arial Black", Impact,
+    sans-serif;
+  letter-spacing: 0.08em;
 }
 
 /* Phone tap targets: at least 32px tall. */
@@ -65,3 +90,73 @@
     min-height: 2rem;
   }
 }
+
+/* ---- Ending World banner ---- */
+.ew-banner {
+  background: linear-gradient(180deg, var(--navy-2) 0%, var(--navy) 100%);
+  border: 3px solid #ffd94d;
+  box-shadow: 0 6px 0 rgba(0, 0, 0, 0.25);
+}
+.ew-banner-title {
+  color: #ffd94d;
+  text-shadow: 0 3px 0 rgba(0, 0, 0, 0.45);
+}
+.ew-pill {
+  border: 2px solid rgba(255, 255, 255, 0.85);
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.25);
+}
+.ew-btn-orange {
+  background: linear-gradient(180deg, #fb923c, var(--orange-2));
+  color: #fff;
+  border: 2px solid #7c2d12;
+  box-shadow: 0 3px 0 rgba(0, 0, 0, 0.3);
+}
+.ew-login-bar {
+  background: linear-gradient(180deg, #12a3a2, var(--teal));
+  border: 2px solid #0b4f4e;
+}
+
+/* ---- Approved spinning poker-table login animation (fast, ~2.2s) ----
+   One shared timeline: the table spins in (1½ turns), chips tumble on,
+   five cards deal and flip face-up (A♠ K♥ Q♦ J♣ 10♠), a gold sparkle
+   bursts, then the login card rises from the middle of the table into
+   the lower half. The stage is tall so the card never covers the
+   table or the cards. */
+@keyframes ew-table-spin {
+  0% { transform: rotate(-540deg) scale(0.4); opacity: 0; }
+  60% { opacity: 1; }
+  100% { transform: rotate(0deg) scale(1); opacity: 1; }
+}
+@keyframes ew-chip-drop {
+  0% { transform: translateY(-70px) rotate(0deg); opacity: 0; }
+  100% { transform: translateY(0) rotate(200deg); opacity: 1; }
+}
+@keyframes ew-card-deal {
+  0% { transform: translateY(-90px) rotate(-14deg) scale(0.7); opacity: 0; }
+  55% { opacity: 1; }
+  100% { transform: translateY(0) rotate(var(--deal-rot, 0deg)) scale(1); opacity: 1; }
+}
+@keyframes ew-card-flip {
+  0% { transform: rotateY(90deg); }
+  100% { transform: rotateY(0deg); }
+}
+@keyframes ew-sparkle {
+  0% { transform: scale(0.3); opacity: 0; }
+  50% { transform: scale(1.15); opacity: 1; }
+  100% { transform: scale(1); opacity: 0.9; }
+}
+@keyframes ew-login-rise {
+  0% { transform: translateY(70px); opacity: 0; }
+  100% { transform: translateY(0); opacity: 1; }
+}
+@keyframes ew-digit-spin {
+  0% { transform: rotateX(90deg); opacity: 0; }
+  100% { transform: rotateX(0deg); opacity: 1; }
+}
+.ew-table-spin { animation: ew-table-spin 1.15s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ew-chip-drop { animation: ew-chip-drop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ew-card-deal { animation: ew-card-deal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ew-card-flip { animation: ew-card-flip 0.45s ease-out both; }
+.ew-sparkle { animation: ew-sparkle 0.6s ease-out both; }
+.ew-login-rise { animation: ew-login-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
+.ew-digit-spin { animation: ew-digit-spin 0.45s ease-out both; }

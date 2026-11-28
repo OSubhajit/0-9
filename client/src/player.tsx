@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { QrPanel } from "./qr";
+import { EndingWorldBanner, PokerTableIntro } from "./endingworld";
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -233,6 +234,23 @@ export function PlayerApp(props: {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
 
       <main className="mx-auto w-full max-w-2xl px-4 pb-10">
+        {/* Ending World dashboard header: navy banner, live draw pills,
+            orange action buttons. */}
+        <EndingWorldBanner
+          nextDraw={data?.drawId ?? "—"}
+          todayDate={dateOf(Date.now())}
+          nowTime={timeOf(serverNow)}
+          timeToDraw={mmss}
+          drawsOpen={data?.phase !== "closed"}
+          onResultChart={() =>
+            document
+              .getElementById("last-results")
+              ?.scrollIntoView({ behavior: "smooth" })
+          }
+          onFreeAccount={() => setTab("profile")}
+          onUserLogin={() => setTab("profile")}
+          onHowToPlay={() => setTab("about")}
+        />
         {/* Test mode banner — this build never touches real money. */}
         <div className="mt-3 border border-[var(--accent)] bg-[var(--surface)] px-3 py-2">
           <p className="mono text-xs font-bold tracking-widest text-[var(--accent)]">
@@ -246,7 +264,7 @@ export function PlayerApp(props: {
 
         {!user ? (
           <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-6 text-center">
-            <p className="text-base font-bold">Number Game 0–9</p>
+            <p className="text-base font-bold">Ending World</p>
             <p className="mt-1 text-sm text-[var(--dim)]">
               {!termsAccepted
                 ? "Please read and accept the Terms and Conditions to continue."
@@ -704,6 +722,14 @@ function AuthModal(props: {
 
   return (
     <ModalShell label={mode === "signup" ? "Sign up" : "Log in"}>
+      {/* Approved spinning poker-table login animation (fast, ~2.2s):
+          table spins in, cards deal and flip, then the login card rises
+          in the lower half. */}
+      <PokerTableIntro />
+      <div
+        className="ew-login-rise"
+        style={{ animationDelay: "1.9s" }}
+      >
       {mode === "signup" ? (
         <SignupForm
           onLoggedIn={props.onLoggedIn}
@@ -718,6 +744,7 @@ function AuthModal(props: {
           onForgotPassword={() => setShowReset(true)}
         />
       )}
+      </div>
     </ModalShell>
   );
 }
@@ -1804,7 +1831,7 @@ function LastResultsSection(props: {
 }) {
   const count = props.results.length;
   return (
-    <section aria-label="Last results" className="mt-3">
+    <section id="last-results" aria-label="Last results" className="mt-3">
       <div className="flex items-center justify-between gap-2">
         <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
           LAST RESULTS

@@ -2,6 +2,7 @@ import { useEffect, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { QrPanel } from "./qr";
+import { EndingWorldBanner } from "./endingworld";
 
 type AdminState = ApiResponse<typeof api, "getAdminState">;
 const GAME_NAMES: Record<string, string> = {
@@ -101,6 +102,19 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
 
       <main className="mx-auto w-full max-w-5xl px-4 pb-10">
+        {/* Ending World header (compact admin variant). */}
+        <EndingWorldBanner
+          nextDraw=""
+          todayDate=""
+          nowTime=""
+          timeToDraw=""
+          drawsOpen={false}
+          onResultChart={() => undefined}
+          onFreeAccount={() => undefined}
+          onUserLogin={() => undefined}
+          onHowToPlay={() => undefined}
+          compact
+        />
         <div className="flex items-center justify-between gap-3 pt-4">
           <p className="text-xs font-semibold tracking-widest text-[var(--accent)] uppercase">
             Test mode · Admin console
