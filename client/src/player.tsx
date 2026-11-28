@@ -166,7 +166,7 @@ export function PlayerApp(props: {
 
   return (
     <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
-      <div aria-hidden="true" className="safe-area-top-scrim" />
+
       <main className="mx-auto w-full max-w-2xl px-4 pb-10">
         {/* Test mode banner — this build never touches real money. */}
         <div className="mt-3 border border-[var(--accent)] bg-[var(--surface)] px-3 py-2">
