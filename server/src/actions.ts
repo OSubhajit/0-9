@@ -75,10 +75,10 @@ const ONLINE_WINDOW_MS = 5 * 60_000;
 // logging in gets a normal player session immediately and never sees
 // any of this. (A Google two-factor step can be added to this same
 // OTP + password flow later.)
-const ADMIN_PHONE = "6026705234";
+const ADMIN_PHONE = process.env.ADMIN_PHONE ?? "";
 // Admin password for the test build, checked on the server only. A
 // wrong password is rejected with a generic message and opens nothing.
-const ADMIN_PASSWORD = "7394";
+const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
 const ADMIN_GRANT_TTL_MS = 5 * 60_000;
 // Anchor for the round cycle. Rounds are aligned to this epoch so the
 // Player view and the Admin view always see the same round.
