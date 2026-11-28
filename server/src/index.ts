@@ -6,7 +6,7 @@ import * as schema from "./schema";
 import { Actions } from "./actions";
 const databaseUrl = process.env.DATABASE_URL;
 if (!databaseUrl) throw new Error("DATABASE_URL is required");
-const pool = new Pool({ connectionString: databaseUrl, ssl: process.env.PGSSL === "disable" ? false : { rejectUnauthorized: false }, max: Number(process.env.PGPOOL_MAX ?? 10) });
+const pool = new Pool({ connectionString: databaseUrl, ssl: process.env.PGSSL === "require" ? { rejectUnauthorized: false } : false, max: Number(process.env.PGPOOL_MAX ?? 10) });
 const database = drizzle(pool, { schema });
 const databaseWithBatch = Object.assign(database, {
   batch: async (statements: any[]) => database.transaction(async (tx) => {
@@ -23,6 +23,6 @@ const app = new Elysia().use(cors({ origin: allowedOrigins, credentials: true })
     try { const args = action.request.parse(body ?? {}); return action.response.parse(await action.handler(context, args)); }
     catch (error) { set.status = 400; return { error: error instanceof Error ? error.message : "Request failed." }; }
   })
-  .listen(Number(process.env.PORT ?? 3000));
+  .listen({ hostname: "0.0.0.0", port: Number(process.env.PORT ?? 3000) });
 console.log(`Number Game API listening on port ${app.server?.port}`);
 for (const signal of ["SIGINT", "SIGTERM"] as const) process.on(signal, async () => { await app.stop(); await pool.end(); process.exit(0); });
