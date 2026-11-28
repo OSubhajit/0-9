@@ -26,3 +26,44 @@ jobs:
           fi
       - run: bun run typecheck
       - run: bun run build
+
+  api-smoke:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: postgres
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: number_game
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d number_game"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/number_game
+      ADMIN_PHONE: "9999999999"
+      ADMIN_PASSWORD: "ci-only-test-password"
+      CORS_ORIGIN: http://localhost:5173
+    steps:
+      - uses: actions/checkout@v4
+      - uses: oven-sh/setup-bun@v2
+        with:
+          bun-version: 1.4.5
+      - run: bun install
+      - name: Apply PostgreSQL migrations
+        run: bun run db:migrate
+      - name: Start API and check health endpoint
+        run: |
+          bun run server/src/index.ts > /tmp/number-game-api.log 2>&1 &
+          for attempt in {1..20}; do
+            if curl --fail --silent http://127.0.0.1:3000/health; then
+              exit 0
+            fi
+            sleep 1
+          done
+          cat /tmp/number-game-api.log
+          exit 1
