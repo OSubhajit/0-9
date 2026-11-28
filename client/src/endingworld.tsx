@@ -86,38 +86,10 @@ export function EndingWorldBanner(props: {
             </div>
           </div>
 
-          {/* Orange action buttons. */}
-          <div className="mt-2 grid grid-cols-2 gap-2 sm:grid-cols-4">
-            <button
-              type="button"
-              onClick={props.onResultChart}
-              className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
-            >
-              RESULT CHART
-            </button>
-            <button
-              type="button"
-              onClick={props.onFreeAccount}
-              className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
-            >
-              FREE ACCOUNT
-            </button>
-            <button
-              type="button"
-              onClick={props.onUserLogin}
-              className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
-            >
-              USER LOGIN
-            </button>
-            <button
-              type="button"
-              onClick={props.onHowToPlay}
-              className="ew-btn-orange rounded-md px-2 py-2 text-xs font-bold tracking-wider"
-            >
-              HOW TO PLAY
-            </button>
-          </div>
-        </>
+      {/* The four orange action buttons live in the footer nav below
+          the login bar (RESULT CHART / FREE ACCOUNT / USER LOGIN /
+          HOW TO PLAY) — the banner carries only the pills. */}
+    </>
       )}
     </div>
   );

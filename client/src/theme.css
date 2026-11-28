@@ -153,6 +153,13 @@ body {
   0% { transform: rotateX(90deg); opacity: 0; }
   100% { transform: rotateX(0deg); opacity: 1; }
 }
+@keyframes ew-shake {
+  0%, 100% { transform: translateX(0); }
+  20% { transform: translateX(-6px); }
+  40% { transform: translateX(6px); }
+  60% { transform: translateX(-4px); }
+  80% { transform: translateX(4px); }
+}
 .ew-table-spin { animation: ew-table-spin 1.15s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ew-chip-drop { animation: ew-chip-drop 0.5s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ew-card-deal { animation: ew-card-deal 0.55s cubic-bezier(0.22, 1, 0.36, 1) both; }
@@ -160,3 +167,4 @@ body {
 .ew-sparkle { animation: ew-sparkle 0.6s ease-out both; }
 .ew-login-rise { animation: ew-login-rise 0.6s cubic-bezier(0.22, 1, 0.36, 1) both; }
 .ew-digit-spin { animation: ew-digit-spin 0.45s ease-out both; }
+.ew-shake { animation: ew-shake 0.45s ease-in-out both; }
