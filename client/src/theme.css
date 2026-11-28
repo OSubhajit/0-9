@@ -1,6 +1,13 @@
-@import url("https://fonts.googleapis.com/css2?family=Titan+One&family=Stardos+Stencil:wght@400;700&display=swap");
 @import "tailwindcss";
 @import "tailwindcss-safe-area";
+
+// NOTE: the display fonts (Titan One / Stardos Stencil) are NOT imported
+// here. A CSS @import of fonts.googleapis.com is render-blocking: while
+// that request is slow, the whole page — including the betting board —
+// waits to paint, which is how the board sat on "Loading live draws…"
+// for ~10s on a slow connection. The fonts are instead loaded
+// non-blocking from index.html (media="print" + onload), and every
+// font-family below falls back to the system stack until they arrive.
 
 @theme {
   --text-xs: 12px;
