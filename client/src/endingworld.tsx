@@ -164,12 +164,16 @@ export function EndingWorldBanner(props: {
   );
 }
 
-// The approved spinning poker-table login animation (fast, ~2.2s):
+// The approved spinning poker-table login animation (fast, ~2s):
 // the table spins in (1½ turns), chips tumble on, five cards deal and
 // flip face-up (A♠ K♥ Q♦ J♣ 10♠), a gold sparkle bursts. The login
 // form itself rises in the lower half afterwards (ew-login-rise on the
 // form wrapper in AuthModal), so the card never covers the table or
-// the cards. Pure CSS, plays once when the login popup opens.
+// the cards. The felt "ENDING WORLD" text sits OUTSIDE the spinning
+// table element, so it stays upright and readable while the table
+// spins; the chips land upright (numbers readable), and the form rises
+// at 1.3s so the dialog has no long empty white stretch. Pure CSS,
+// plays once when the login popup opens.
 export function PokerTableIntro() {
   const cards: {
     rank: string;
@@ -187,15 +191,19 @@ export function PokerTableIntro() {
   return (
     <div
       aria-hidden="true"
-      className="relative mx-auto h-[240px] w-full overflow-hidden rounded-lg"
+      className="relative mx-auto h-[210px] w-full overflow-hidden rounded-lg"
     >
-      {/* Poker table: green felt oval with a gold rim, spins in. */}
+      {/* Poker table: green felt oval with a gold rim, spins in. The
+          "ENDING WORLD" felt text is a separate overlay OUTSIDE the
+          spinning element: it used to rotate with the table, so during
+          the spin it was tilted / reversed and faint. It now stays
+          upright and solid white for the whole animation. */}
       <div className="ew-table-spin absolute top-3 left-1/2 h-36 w-[94%] -translate-x-1/2 rounded-[50%] border-4 border-[#ffd94d] bg-[#0b5d3b] shadow-[0_8px_0_rgba(0,0,0,0.3)]">
         <div className="absolute inset-3 rounded-[50%] border-2 border-dashed border-white/40" />
-        <p className="font-stencil absolute inset-0 flex items-center justify-center text-lg tracking-[0.25em] text-white/70">
-          ENDING WORLD
-        </p>
       </div>
+      <p className="font-stencil pointer-events-none absolute top-3 left-1/2 z-10 flex h-36 w-[94%] -translate-x-1/2 items-center justify-center text-lg tracking-[0.25em]" style={{ color: "#ffffff" }}>
+        ENDING WORLD
+      </p>
       {/* Chips tumbling on. */}
       <span
         className="ew-chip-drop absolute top-6 left-[12%] inline-flex h-7 w-7 items-center justify-center rounded-full border-2 border-dashed border-white bg-red-600 text-[10px] font-bold text-white"
