@@ -1,9 +1,11 @@
 // Number Game 0–9 — unified PostgreSQL schema. TEST MODE ONLY.
 import {
   integer,
+  index,
   pgTable,
   serial,
   text,
+  uniqueIndex,
 } from "drizzle-orm/pg-core";
 
 export const users = pgTable("users", {
@@ -59,7 +61,7 @@ export const rounds = pgTable("rounds", {
   totalPool: integer("total_pool").notNull().default(0),
   payoutTotal: integer("payout_total").notNull().default(0),
   settledAt: integer("settled_at"),
-});
+}, (table) => [uniqueIndex("rounds_starts_at_unique").on(table.startsAt)]);
 export const bets = pgTable("bets", {
   id: serial("id").primaryKey(),
   roundId: integer("round_id").notNull(),
@@ -68,7 +70,7 @@ export const bets = pgTable("bets", {
   stake: integer("stake").notNull().default(10),
   isCrowd: integer("is_crowd").notNull().default(0),
   createdAt: integer("created_at").notNull(),
-});
+}, (table) => [index("bets_round_id_idx").on(table.roundId)]);
 export const overrideLog = pgTable("override_log", {
   id: serial("id").primaryKey(),
   roundId: integer("round_id").notNull(),
