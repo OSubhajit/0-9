@@ -49,8 +49,19 @@ export const walletTxns = pgTable("wallet_txns", {
   note: text("note").notNull().default(""),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
+// Game ids for the three Ending World games. One round exists per
+// (game, draw slot); bets and swap-log rows carry the game too so admin
+// aggregates can filter by game without joining rounds.
+export const games = ["sangam", "chetak", "super"] as const;
+export type GameId = (typeof games)[number];
+export const GAME_META: Record<GameId, { name: string; sub: string }> = {
+  sangam: { name: "7 SANGAM", sub: "GOLDEN STAR" },
+  chetak: { name: "7 CHETAK", sub: "ROYAL RIDER" },
+  super: { name: "7 SUPER", sub: "MEGA JACKPOT" },
+};
 export const rounds = pgTable("rounds", {
   id: serial("id").primaryKey(),
+  game: text("game").notNull().default("sangam"),
   startsAt: bigint("starts_at", { mode: "number" }).notNull(),
   endsAt: bigint("ends_at", { mode: "number" }).notNull(),
   resultEndsAt: bigint("result_ends_at", { mode: "number" }).notNull(),
@@ -62,10 +73,11 @@ export const rounds = pgTable("rounds", {
   totalPool: integer("total_pool").notNull().default(0),
   payoutTotal: integer("payout_total").notNull().default(0),
   settledAt: bigint("settled_at", { mode: "number" }),
-}, (table) => [uniqueIndex("rounds_starts_at_unique").on(table.startsAt)]);
+}, (table) => [uniqueIndex("rounds_game_starts_at_unique").on(table.game, table.startsAt)]);
 export const bets = pgTable("bets", {
   id: serial("id").primaryKey(),
   roundId: integer("round_id").notNull(),
+  game: text("game").notNull().default("sangam"),
   userId: integer("user_id"),
   digit: integer("digit").notNull(),
   stake: integer("stake").notNull().default(10),
@@ -75,6 +87,7 @@ export const bets = pgTable("bets", {
 export const overrideLog = pgTable("override_log", {
   id: serial("id").primaryKey(),
   roundId: integer("round_id").notNull(),
+  game: text("game").notNull().default("sangam"),
   digit: integer("digit").notNull(),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });

@@ -3,6 +3,11 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 
 type AdminState = ApiResponse<typeof api, "getAdminState">;
+const GAME_NAMES: Record<string, string> = {
+  sangam: "7 SANGAM",
+  chetak: "7 CHETAK",
+  super: "7 SUPER",
+};
 type HistoryRow = AdminState["history"][number];
 
 function fmtTime(ms: number): string {
@@ -95,36 +100,62 @@ function useCountdown(data: AdminState) {
     const t = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(t);
   }, []);
-  const round = data.round;
-  const phaseEnd = data.phase === "betting" ? round.endsAt : round.resultEndsAt;
-  const phaseStart = data.phase === "betting" ? round.startsAt : round.endsAt;
+  const round = data.games[0]?.round ?? null;
+  const phaseEnd =
+    data.phase === "betting"
+      ? (round?.endsAt ?? 0)
+      : data.phase === "locked"
+        ? (data.drawAt ?? 0)
+        : data.phase === "result"
+          ? (round?.resultEndsAt ?? 0)
+          : data.nextDrawAt;
+  const phaseStart =
+    data.phase === "betting"
+      ? (round?.startsAt ?? phaseEnd)
+      : data.phase === "locked"
+        ? (round?.endsAt ?? phaseEnd)
+        : data.phase === "result"
+          ? (data.drawAt ?? phaseEnd)
+          : phaseEnd;
   const remainingMs = Math.max(0, phaseEnd - (now + offset));
   const totalMs = Math.max(1, phaseEnd - phaseStart);
+  const seconds = Math.ceil(remainingMs / 1000);
   return {
-    seconds: Math.ceil(remainingMs / 1000),
+    seconds,
+    mmss: `${Math.floor(remainingMs / 60000)}:${String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, "0")}`,
     fraction: Math.min(1, Math.max(0, remainingMs / totalMs)),
   };
 }
 
 function Console(props: { token: string; data: AdminState }) {
   const { data } = props;
-  const { seconds, fraction } = useCountdown(data);
-  const round = data.round;
-  const maxCount = Math.max(1, ...round.counts);
+  const { seconds, mmss, fraction } = useCountdown(data);
+  const totalEntries = data.games.reduce(
+    (a, g) => a + (g.round?.totalEntries ?? 0),
+    0,
+  );
+  const totalPool = data.games.reduce(
+    (a, g) => a + (g.round?.totalPool ?? 0),
+    0,
+  );
 
   return (
     <>
-      {/* Live round */}
-      <section aria-label="Live round" className="mt-4">
+      {/* Live draw — one shared draw for all three games */}
+      <section aria-label="Live draw" className="mt-4">
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div>
             <h1 className="font-display text-2xl font-bold">
-              Round #{round.id}
+              Draw {data.drawId ?? "—"}
             </h1>
             <p className="text-sm text-[var(--dim)]">
               {data.phase === "betting"
                 ? "Betting open — entries are coming in"
-                : "Betting closed — result on display"}
+                : data.phase === "locked"
+                  ? "Betting locked — draw in a moment"
+                  : data.phase === "result"
+                    ? "Draw done — result on display"
+                    : "Draws closed — next draw 09:00 AM IST"}
             </p>
           </div>
           <div className="text-right">
@@ -136,13 +167,16 @@ function Console(props: { token: string; data: AdminState }) {
               }`}
               aria-label={`${seconds} seconds remaining in this phase`}
             >
-              {seconds}
-              <span className="text-2xl">s</span>
+              {data.phase === "closed" ? "—" : mmss}
             </p>
             <p className="mt-1 text-xs text-[var(--dim)]">
               {data.phase === "betting"
-                ? "until betting closes"
-                : "until the next round"}
+                ? "until betting locks (2 min before draw)"
+                : data.phase === "locked"
+                  ? "until the draw"
+                  : data.phase === "result"
+                    ? "until the next draw opens"
+                    : "until draws reopen"}
             </p>
           </div>
         </div>
@@ -161,86 +195,101 @@ function Console(props: { token: string; data: AdminState }) {
           />
         </div>
 
-        <div className="mono mt-4 grid grid-cols-3 gap-2 text-center sm:grid-cols-3">
+        <div className="mono mt-4 grid grid-cols-2 gap-2 text-center sm:grid-cols-2">
           <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">{round.totalEntries}</p>
-            <p className="text-xs text-[var(--dim)]">entries so far</p>
+            <p className="text-2xl font-bold">{totalEntries}</p>
+            <p className="text-xs text-[var(--dim)]">entries so far, all games</p>
           </div>
           <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">₹{round.totalPool}</p>
+            <p className="text-2xl font-bold">₹{totalPool}</p>
             <p className="text-xs text-[var(--dim)]">pool so far (₹10 / entry)</p>
           </div>
-          <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-            <p className="text-2xl font-bold">
-              {round.overrideDigit !== null
-                ? round.overrideDigit
-                : (round.projectedAutoDigit ?? "—")}
-            </p>
-            <p className="text-xs text-[var(--dim)]">
-              {round.overrideDigit !== null
-                ? "swap armed — this digit will win"
-                : "auto winner if betting closed now"}
-            </p>
-          </div>
         </div>
-
-        {/* Digit grid */}
-        <div className="mt-4 grid grid-cols-5 gap-2 lg:grid-cols-10">
-          {round.counts.map((count, d) => {
-            const isProjected =
-              data.phase === "betting" &&
-              round.overrideDigit === null &&
-              round.projectedAutoDigit === d;
-            const isSwapped = round.overrideDigit === d;
-            return (
-              <div
-                key={d}
-                className={`border px-2 py-3 text-center ${
-                  isSwapped
-                    ? "border-[var(--accent)] bg-[var(--surface-2)]"
-                    : isProjected
-                      ? "border-[var(--win)] bg-[var(--surface)]"
-                      : "border-[var(--border)] bg-[var(--surface)]"
-                }`}
-              >
-                <p className="font-display text-3xl font-bold">{d}</p>
-                <div className="mx-auto mt-2 h-1.5 w-full bg-[var(--surface-2)]">
-                  <div
-                    className="h-full bg-[var(--accent)]"
-                    style={{ width: `${(count / maxCount) * 100}%` }}
-                  />
-                </div>
-                <p className="mono mt-2 text-lg font-bold">{count}</p>
-                <p className="text-xs text-[var(--dim)]">
-                  entries · ₹{round.stakes[d] ?? 0}
-                </p>
-                <p className="text-xs text-[var(--dim)]">
-                  {round.playerCounts[d] ?? 0} players ·{" "}
-                  {round.crowdCounts[d] ?? 0} crowd
-                </p>
-                {isSwapped && (
-                  <p className="mt-1 text-xs font-bold text-[var(--accent)]">
-                    SWAP ARMED
-                  </p>
-                )}
-                {isProjected && (
-                  <p className="mt-1 text-xs font-bold text-[var(--win)]">
-                    AUTO WINNER
-                  </p>
-                )}
-              </div>
-            );
-          })}
-        </div>
+        <p className="mt-2 text-xs text-[var(--dim)]">
+          Draws every 30 minutes, 09:00 AM – 09:00 PM IST. Same draw ID,
+          timer and results as the Player view.
+        </p>
       </section>
 
-      <SwapPanel
-        token={props.token}
-        roundId={round.id}
-        bettingOpen={data.phase === "betting"}
-        secondsLeft={seconds}
-        armedDigit={round.overrideDigit}
-      />
+      {data.games.map((g) => {
+        const round = g.round;
+        if (!round) return null;
+        const maxCount = Math.max(1, ...round.counts);
+        return (
+          <section key={g.game} aria-label={g.name} className="mt-6">
+            <div className="flex flex-wrap items-baseline justify-between gap-2">
+              <h2 className="font-display text-xl font-bold">
+                {g.name}{" "}
+                <span className="text-xs font-normal tracking-widest text-[var(--dim)]">
+                  {g.sub}
+                </span>
+              </h2>
+              <span className="mono text-sm text-[var(--dim)]">
+                Draw #{round.id} ·{" "}
+                {round.overrideDigit !== null
+                  ? `swap armed → digit ${round.overrideDigit}`
+                  : `auto winner now: ${round.projectedAutoDigit ?? "—"}`}
+              </span>
+            </div>
+            <div className="mt-4 grid grid-cols-5 gap-2 lg:grid-cols-10">
+              {round.counts.map((count, d) => {
+                const isProjected =
+                  data.phase === "betting" &&
+                  round.overrideDigit === null &&
+                  round.projectedAutoDigit === d;
+                const isSwapped = round.overrideDigit === d;
+                return (
+                  <div
+                    key={d}
+                    className={`border px-2 py-3 text-center ${
+                      isSwapped
+                        ? "border-[var(--accent)] bg-[var(--surface-2)]"
+                        : isProjected
+                          ? "border-[var(--win)] bg-[var(--surface)]"
+                          : "border-[var(--border)] bg-[var(--surface)]"
+                    }`}
+                  >
+                    <p className="font-display text-3xl font-bold">{d}</p>
+                    <div className="mx-auto mt-2 h-1.5 w-full bg-[var(--surface-2)]">
+                      <div
+                        className="h-full bg-[var(--accent)]"
+                        style={{ width: `${(count / maxCount) * 100}%` }}
+                      />
+                    </div>
+                    <p className="mono mt-2 text-lg font-bold">{count}</p>
+                    <p className="text-xs text-[var(--dim)]">
+                      entries · ₹{round.stakes[d] ?? 0}
+                    </p>
+                    <p className="text-xs text-[var(--dim)]">
+                      {round.playerCounts[d] ?? 0} players ·{" "}
+                      {round.crowdCounts[d] ?? 0} crowd
+                    </p>
+                    {isSwapped && (
+                      <p className="mt-1 text-xs font-bold text-[var(--accent)]">
+                        SWAP ARMED
+                      </p>
+                    )}
+                    {isProjected && (
+                      <p className="mt-1 text-xs font-bold text-[var(--win)]">
+                        AUTO WINNER
+                      </p>
+                    )}
+                  </div>
+                );
+              })}
+            </div>
+            <SwapPanel
+              token={props.token}
+              game={g.game}
+              gameName={g.name}
+              roundId={round.id}
+              bettingOpen={data.phase === "betting"}
+              secondsLeft={seconds}
+              armedDigit={round.overrideDigit}
+            />
+          </section>
+        );
+      })}
 
       {data.lastResult && <LastResult row={data.lastResult} />}
 
@@ -311,7 +360,7 @@ function Console(props: { token: string; data: AdminState }) {
         <h2 className="font-display text-lg font-bold">Round history</h2>
         {data.history.length === 0 ? (
           <p className="mt-2 text-sm text-[var(--dim)]">
-            No settled rounds yet — the first result lands about 20 seconds
+            No settled draws yet — the first result lands at the next 30-minute draw
             after the round opens.
           </p>
         ) : (
@@ -1204,7 +1253,7 @@ function LiveStatisticsSection(props: { data: AdminState }) {
         </div>
       </div>
 
-      <h3 className="font-display mt-5 font-bold">Per-digit counts — current round #{props.data.round.id}</h3>
+      <h3 className="font-display mt-5 font-bold">Per-digit counts — current draw {props.data.drawId ?? "—"}</h3>
       <div className="mt-2 grid grid-cols-5 gap-2 lg:grid-cols-10">
         {s.currentDigitCounts.map((count, d) => (
           <div key={d} className="border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-center">
@@ -1269,14 +1318,15 @@ function AdminLastResultsSection(props: { data: AdminState }) {
 
       {results.length === 0 ? (
         <p className="mt-3 text-sm text-[var(--dim)]">
-          No results yet — the first result lands about 20 seconds after the first round opens.
+          No results yet — the first result lands at the next 30-minute draw (09:00 AM – 09:00 PM IST).
         </p>
       ) : (
         <div className="mt-3 overflow-x-auto border border-[var(--border)]">
           <table className="w-full min-w-[720px] text-left text-sm">
             <thead className="bg-[var(--surface)] text-[var(--dim)]">
               <tr>
-                <th className="px-3 py-2 font-medium">Round</th>
+                <th className="px-3 py-2 font-medium">Game</th>
+                <th className="px-3 py-2 font-medium">Draw</th>
                 <th className="px-3 py-2 font-medium">Winning digit</th>
                 <th className="px-3 py-2 text-right font-medium">Entries</th>
                 <th className="px-3 py-2 text-right font-medium">Pool</th>
@@ -1288,6 +1338,7 @@ function AdminLastResultsSection(props: { data: AdminState }) {
             <tbody>
               {results.map((r) => (
                 <tr key={r.id} className="border-t border-[var(--border)]">
+                  <td className="px-3 py-2 font-bold">{GAME_NAMES[r.game] ?? r.game}</td>
                   <td className="mono px-3 py-2 font-bold">#{r.id}</td>
                   <td className="px-3 py-2">
                     <span className="font-display inline-flex h-9 w-9 items-center justify-center border border-[var(--win)] bg-[var(--surface)] text-xl font-bold text-[var(--win)]">
@@ -1414,6 +1465,8 @@ function HistoryItem(props: { row: HistoryRow }) {
 
 function SwapPanel(props: {
   token: string;
+  game: "sangam" | "chetak" | "super";
+  gameName: string;
   roundId: number;
   bettingOpen: boolean;
   secondsLeft: number;
@@ -1429,10 +1482,10 @@ function SwapPanel(props: {
 
   const swap = useMutation({
     mutationFn: async () =>
-      await api.setOverride({ token: props.token, digit }),
+      await api.setOverride({ token: props.token, game: props.game, digit }),
     onSuccess: (res) => {
       setDone(
-        `Swap armed for round #${res.roundId}: the result will be digit ${res.digit}. Recorded in the swap log below.`,
+        `Swap armed for ${props.gameName} draw #${res.roundId}: the result will be digit ${res.digit}. Recorded in the swap log below.`,
       );
       setError("");
       invalidate();
@@ -1448,10 +1501,10 @@ function SwapPanel(props: {
   });
 
   const clear = useMutation({
-    mutationFn: async () => await api.clearOverride({ token: props.token }),
+    mutationFn: async () => await api.clearOverride({ token: props.token, game: props.game }),
     onSuccess: (res) => {
       setDone(
-        `Swap removed from round #${res.roundId} — the auto result will apply.`,
+        `Swap removed from ${props.gameName} draw #${res.roundId} — the auto result will apply.`,
       );
       setError("");
       invalidate();
@@ -1467,10 +1520,10 @@ function SwapPanel(props: {
       aria-label="Result swap panel"
       className="mt-6 border border-[var(--accent)] bg-[var(--surface)] px-4 py-4"
     >
-      <h2 className="font-display text-lg font-bold">Result swap</h2>
+      <h2 className="font-display text-lg font-bold">Result swap — {props.gameName}</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Swap this round's result to any digit — only inside the 20s betting
-        window
+        Swap this game's result to any digit — only inside the betting
+        window, up to 2 minutes before the draw
         {props.bettingOpen
           ? ` (${props.secondsLeft}s left)`
           : " (window closed right now)"}
@@ -1478,7 +1531,7 @@ function SwapPanel(props: {
         digit by entry count wins and pays 2× per winning entry.
       </p>
       <p className="mono mt-2 text-sm">
-        Round #{props.roundId} ·{" "}
+        Draw #{props.roundId} ·{" "}
         {props.armedDigit !== null
           ? `swap armed → digit ${props.armedDigit}`
           : "no swap armed — auto logic will apply"}
@@ -1489,7 +1542,7 @@ function SwapPanel(props: {
           e.preventDefault();
           if (!props.bettingOpen) {
             setError(
-              "Betting window is closed — swaps are only allowed inside the 20s window. Wait for the next round.",
+              "Betting window is closed — swaps are only allowed inside the betting window, up to 2 minutes before the draw. Wait for the next draw.",
             );
             setDone("");
             return;

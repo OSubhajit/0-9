@@ -15,6 +15,13 @@
       "when": 1795834029902,
       "tag": "0001_deep_snowbird",
       "breakpoints": true
+    },
+    {
+      "idx": 2,
+      "version": "7",
+      "when": 1795855200000,
+      "tag": "0002_30min_draws_games",
+      "breakpoints": true
     }
   ]
 }
