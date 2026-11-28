@@ -7,7 +7,7 @@
     "dev": "vite --host 0.0.0.0",
     "build": "vite build",
     "typecheck": "tsc --noEmit",
-    "start": "bun run server/src/index.ts",
+    "start": "bun run db:migrate && bun run server/src/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
     "db:studio": "drizzle-kit studio"
@@ -20,7 +20,8 @@
     "react-dom": "19.2.5",
     "recharts": "2.15.3",
     "zod": "^4.4.3",
-    "elysia": "^1.4.22"
+    "elysia": "^1.4.22",
+    "@elysiajs/cors": "^1.4.1"
   },
   "devDependencies": {
     "@types/bun": "1.4.2",
