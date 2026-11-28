@@ -22,6 +22,43 @@ const GAME_NAMES: Record<string, string> = {
   super: "7 SUPER",
 };
 
+// Backward compatibility with the older single-round backend: that
+// server's getState has no `games` array — it returns one `round` with
+// the 20-second cycle. The deployed frontend must never crash on that
+// shape: `data?.games[0]` throws
+// "TypeError: Cannot read properties of undefined (reading '0')" the
+// moment getState resolves, and with no error boundary React unmounts
+// the whole app, leaving a totally blank page right after login. So
+// adapt the old payload into the three-game shape (the single round
+// shows as 7 SANGAM) instead of assuming `games` exists. A payload
+// that already has `games` passes through untouched.
+function normalizePlayerState(raw: unknown): State | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (Array.isArray(r.games)) return raw as State;
+  const round = (r.round ?? null) as Record<string, unknown> | null;
+  const game = {
+    game: "sangam",
+    name: "7 SANGAM",
+    sub: "GOLDEN STAR",
+    round: round
+      ? { ...round, drawAt: (round.endsAt as number | undefined) ?? 0 }
+      : null,
+    myEntries: (r.myEntries as State["games"][number]["myEntries"]) ?? [],
+    lastResult: (r.lastResult as State["games"][number]["lastResult"]) ?? null,
+  };
+  return {
+    ...(r as unknown as State),
+    games: [game],
+    drawId: round ? `ROUND ${String(round.id ?? "—")}` : null,
+    drawAt: (round?.endsAt as number | undefined) ?? null,
+    nextDrawAt:
+      (round?.resultEndsAt as number | undefined) ?? Date.now() + 23_000,
+    phase: (r.phase as State["phase"]) ?? "betting",
+    history: (r.history as State["history"]) ?? [],
+  } as State;
+}
+
 function inr(n: number): string {
   return `₹${n.toLocaleString("en-IN")}`;
 }
@@ -154,11 +191,14 @@ export function PlayerApp(props: {
     queryClient.invalidateQueries();
   };
 
-  const data = state.data;
+  // Normalised above: an older backend's single-round payload is
+  // adapted into the three-game shape, so `games` is always an array
+  // here and can never throw on `games[0]`.
+  const data = normalizePlayerState(state.data);
   // One shared draw slot for all three games: same draw ID, same timer,
   // same phase. The first game's round carries the shared times.
   const phase = data?.phase ?? "betting";
-  const firstRound = data?.games[0]?.round ?? null;
+  const firstRound = data?.games?.[0]?.round ?? null;
   const phaseEndMs =
     phase === "betting"
       ? (firstRound?.endsAt ?? 0)

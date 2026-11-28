@@ -11,6 +11,51 @@ const GAME_NAMES: Record<string, string> = {
 };
 type HistoryRow = AdminState["history"][number];
 
+// Backward compatibility with the older single-round backend: that
+// server's getAdminState has no `games` array (and no drawId / drawAt /
+// nextDrawAt / balanceAdjustments) — it returns one `round` on the
+// 20-second cycle. The deployed console must never crash on that
+// shape: `data.games[0]` throws
+// "TypeError: Cannot read properties of undefined (reading '0')" the
+// moment getAdminState resolves, and with no error boundary React
+// unmounts the whole app, leaving a totally blank page right after the
+// admin password. So adapt the old payload into the three-game shape
+// (the single round shows as 7 SANGAM; audit history defaults to an
+// empty list) instead of assuming the new fields exist. A payload that
+// already has `games` passes through untouched.
+function normalizeAdminState(raw: unknown): AdminState | undefined {
+  if (!raw || typeof raw !== "object") return undefined;
+  const r = raw as Record<string, unknown>;
+  if (Array.isArray(r.games)) return raw as AdminState;
+  const round = (r.round ?? null) as Record<string, unknown> | null;
+  const game = {
+    game: "sangam",
+    name: "7 SANGAM",
+    sub: "GOLDEN STAR",
+    round: round
+      ? { ...round, drawAt: (round.endsAt as number | undefined) ?? 0 }
+      : null,
+  };
+  const withGame = (rows: unknown) =>
+    Array.isArray(rows)
+      ? rows.map((x) => ({ ...(x as object), game: "sangam" }))
+      : [];
+  return {
+    ...(r as unknown as AdminState),
+    games: [game],
+    drawsOpen: true,
+    drawId: round ? `ROUND ${String(round.id ?? "—")}` : null,
+    drawAt: (round?.endsAt as number | undefined) ?? null,
+    nextDrawAt:
+      (round?.resultEndsAt as number | undefined) ?? Date.now() + 23_000,
+    phase: (r.phase as AdminState["phase"]) ?? "betting",
+    history: withGame(r.history) as AdminState["history"],
+    overrideLog: withGame(r.overrideLog) as AdminState["overrideLog"],
+    lastResults: withGame(r.lastResults) as AdminState["lastResults"],
+    balanceAdjustments: [],
+  } as AdminState;
+}
+
 function fmtTime(ms: number): string {
   return new Date(ms).toLocaleTimeString("en-IN", {
     hour: "2-digit",
@@ -81,7 +126,7 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
             Could not load the console. Check your connection and reload.
           </p>
         ) : (
-          <Console token={token} data={state.data} />
+          <Console token={token} data={normalizeAdminState(state.data)!} />
         )}
       </main>
     </div>
@@ -101,7 +146,9 @@ function useCountdown(data: AdminState) {
     const t = setInterval(() => setNow(Date.now()), 200);
     return () => clearInterval(t);
   }, []);
-  const round = data.games[0]?.round ?? null;
+  // `games` is normalised before Console renders, but guard anyway so
+  // a payload missing it can never throw here.
+  const round = data.games?.[0]?.round ?? null;
   const phaseEnd =
     data.phase === "betting"
       ? (round?.endsAt ?? 0)
@@ -109,7 +156,7 @@ function useCountdown(data: AdminState) {
         ? (data.drawAt ?? 0)
         : data.phase === "result"
           ? (round?.resultEndsAt ?? 0)
-          : data.nextDrawAt;
+          : (data.nextDrawAt ?? 0);
   const phaseStart =
     data.phase === "betting"
       ? (round?.startsAt ?? phaseEnd)
@@ -131,11 +178,11 @@ function useCountdown(data: AdminState) {
 function Console(props: { token: string; data: AdminState }) {
   const { data } = props;
   const { seconds, mmss, fraction } = useCountdown(data);
-  const totalEntries = data.games.reduce(
+  const totalEntries = (data.games ?? []).reduce(
     (a, g) => a + (g.round?.totalEntries ?? 0),
     0,
   );
-  const totalPool = data.games.reduce(
+  const totalPool = (data.games ?? []).reduce(
     (a, g) => a + (g.round?.totalPool ?? 0),
     0,
   );
@@ -212,7 +259,7 @@ function Console(props: { token: string; data: AdminState }) {
         </p>
       </section>
 
-      {data.games.map((g) => {
+      {(data.games ?? []).map((g) => {
         const round = g.round;
         if (!round) return null;
         const maxCount = Math.max(1, ...round.counts);
@@ -763,12 +810,14 @@ function UsersSection(props: { token: string; data: AdminState }) {
         )}
       </div>
 
-      {/* Adjustment audit history */}
+      {/* Adjustment audit history — older backends send no
+          balanceAdjustments list, so default to empty instead of throwing. */}
       <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
         <p className="text-sm font-bold">
-          Balance adjustment history — latest {data.balanceAdjustments.length}
+          Balance adjustment history — latest{" "}
+          {(data.balanceAdjustments ?? []).length}
         </p>
-        {data.balanceAdjustments.length === 0 ? (
+        {(data.balanceAdjustments ?? []).length === 0 ? (
           <p className="mt-1 text-sm text-[var(--dim)]">
             No admin balance adjustments yet. Adds and sets made here, in a
             user profile, or by an admin QR send will appear here with the
@@ -776,7 +825,7 @@ function UsersSection(props: { token: string; data: AdminState }) {
           </p>
         ) : (
           <ul className="mono mt-2 divide-y divide-[var(--border)] text-sm">
-            {data.balanceAdjustments.map((a) => (
+            {(data.balanceAdjustments ?? []).map((a) => (
               <li
                 key={a.id}
                 className="flex flex-wrap justify-between gap-2 py-1.5"
