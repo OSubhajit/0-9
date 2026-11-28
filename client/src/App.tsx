@@ -29,7 +29,7 @@ export function App() {
   const [adminToken, setAdminToken] = useState("");
 
   return (
-    <div className="min-h-screen bg-[var(--bg)] text-[var(--text)]">
+    <div>
       {adminToken ? (
         <AdminApp token={adminToken} onExit={() => setAdminToken("")} />
       ) : (
