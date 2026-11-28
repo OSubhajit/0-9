@@ -35,9 +35,9 @@ defineAction,
 z,
 type ActionsModule,
 type SpaceDb,
-} from "@hatch/space-sdk";
+} from "./compat";
 import { and, asc, desc, eq, gt, gte, lte, sql } from "drizzle-orm";
-import type { BatchItem } from "drizzle-orm/batch";
+
 import * as schema from "./schema";
 
 const BET_RUPEES = 10;
