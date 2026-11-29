@@ -3119,21 +3119,6 @@ function BettingBoard(props: {
         ) : null;
       })}
       {!live && <p className="grow-msg">Connecting to live draws…</p>}
-      <p className="grow-msg">
-        Type how many slots you want on each digit — e.g. 5 in the 0 box —
-        then press BUY for that game. Qty is your total slots in the row
-        and Amt is Qty × ₹11; both update as you type and neither can be
-        edited. Stakes come from your Deposit Amount first, then your
-        Winning Amount. A win pays 2× your stake per winning entry; a
-        loss keeps the stake.{" "}
-        {props.phase === "betting"
-          ? "Betting open — least-picked digit wins 2×."
-          : props.phase === "locked"
-            ? "Betting locked — draw in a moment."
-            : props.phase === "result"
-              ? "Result showing — next draw opens shortly."
-              : "Draws closed — next draw 09:00 AM IST."}
-      </p>
     </section>
   );
 }
