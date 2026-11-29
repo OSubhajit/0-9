@@ -764,6 +764,10 @@ button.rc-picker-title{cursor:pointer}
 /* Inputs + primary button for the account forms. */
 .player-root .acct-input { height: 44px; border: 2px solid #d9c27a; border-radius: 10px; padding: 0 12px; font-size: 14px; background: #fffdf4; color: #111; }
 .player-root .acct-input:focus { outline: 3px solid #ffd700; border-color: #1a2340; }
+/* Read-only fields (e.g. the registered UPI in the Wallet claim form):
+   muted, clearly not editable — UPI/name change only in Profile. */
+.player-root .acct-input[readonly] { background: #f1ede0; color: #5a6478; cursor: not-allowed; }
+.player-root .acct-input[readonly]:focus { outline: none; border-color: #d9c27a; }
 .player-root .acct-label { display: block; font-size: 12px; font-weight: 800; letter-spacing: .05em; color: #5a6478; margin: 12px 0 4px; }
 .player-root .acct-btn-primary { width: 100%; margin-top: 10px; background: linear-gradient(180deg, #1e3a8a, #16337a); color: #fff; border: none; border-radius: 10px; padding: 12px; font-weight: 900; font-size: 15px; cursor: pointer; box-shadow: 0 3px 10px rgba(30, 58, 138, .3); }
 .player-root .acct-btn-primary:disabled { opacity: .5; cursor: default; }
