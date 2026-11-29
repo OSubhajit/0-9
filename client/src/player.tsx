@@ -508,8 +508,16 @@ export function PlayerApp(props: {
           user={user}
           deposit={data?.myDepositBalance ?? user?.depositBalance ?? 0}
           winning={data?.myWinningBalance ?? user?.winningBalance ?? 0}
+          // Total amount is ALWAYS Qty x Rs.11, never the sum of stored
+          // stakes: a player whose entries were bought before the slot
+          // price moved from Rs.10 to Rs.11 would otherwise see a wrong
+          // total (e.g. Qty 3 / Amt 31 for 2xRs.10 + 1xRs.11 instead of
+          // Qty 3 / Amt 33). What the player paid stays in the records;
+          // the live total is entries x the current Rs.11 slot price.
           totalQty={allMyEntries.reduce((a, m) => a + m.entries, 0)}
-          totalAmt={allMyEntries.reduce((a, m) => a + m.stake, 0)}
+          totalAmt={
+            allMyEntries.reduce((a, m) => a + m.entries, 0) * BET
+          }
           onOpenLogin={(mode) => openAuth(mode)}
           onLogout={() => logout.mutate()}
         />
@@ -727,7 +735,7 @@ export function PlayerApp(props: {
                           </span>
                           <span className="mono text-[var(--dim)]">
                             {m.entries} {m.entries === 1 ? "entry" : "entries"}{" "}
-                            · {inr(m.stake)} staked · wins {inr(m.stake * 2)}
+                            · {inr(m.entries * BET)} staked · wins {inr(m.entries * WIN_FLAT)}
                           </span>
                         </li>
                       ))}
@@ -2168,9 +2176,6 @@ function DigitGrid(props: {
   loggedIn: boolean;
   game: "sangam" | "chetak" | "super";
   gameName: string;
-  counts: number[];
-  stakes: number[];
-  myEntries: { digit: number; entries: number; stake: number }[];
   bettingOpen: boolean;
   balance: number | null;
   // Slots bought by one tap on a digit (from the amount the player
@@ -2205,24 +2210,20 @@ function DigitGrid(props: {
       props.onStatus(e instanceof Error ? e.message : String(e), true),
   });
 
-  const eligible = props.counts
-    .map((c, d) => ({ c, d }))
-    .filter((x) => x.c >= 1);
-  const minCount =
-    eligible.length > 0 ? Math.min(...eligible.map((x) => x.c)) : null;
-
+  // Digit boxes are BLANK white boxes showing only the digit number, as in
+  // the Play India reference: no entry counts, no rupee totals, no
+  // "LEAST PICKED" tags inside the grid. (Live counts/stakes still come
+  // from the server for the draw logic; they are just not shown here.)
   return (
     <>
-      {props.counts.map((count, digit) => {
-        const mine = props.myEntries.find((m) => m.digit === digit);
-        const leading = minCount !== null && count === minCount && count >= 1;
+      {Array.from({ length: 10 }, (_, digit) => {
         return (
           <button
             key={digit}
             type="button"
             className="dcell"
             data-d={digit}
-            aria-label={`Buy entry on digit ${digit}, ${count} ${count === 1 ? "entry" : "entries"} so far${mine ? `, you have ${mine.entries}` : ""}`}
+            aria-label={`Buy entry on digit ${digit}`}
             disabled={!props.bettingOpen || bet.isPending}
             onClick={() => {
               if (!props.loggedIn) {
@@ -2237,12 +2238,6 @@ function DigitGrid(props: {
             }}
           >
             <span className="dnum">{digit}</span>
-            <span className="dcnt">
-              {count} {count === 1 ? "entry" : "entries"}
-            </span>
-            <span className="damt">{inr(props.stakes[digit] ?? 0)}</span>
-            {leading && <span className="dlead">LEAST PICKED</span>}
-            {mine && <span className="dmy">×{mine.entries}</span>}
           </button>
         );
       })}
@@ -3045,9 +3040,6 @@ function BettingBoard(props: {
                   loggedIn={props.loggedIn}
                   game={g.game}
                   gameName={g.name}
-                  counts={g.round?.counts ?? new Array(10).fill(0)}
-                  stakes={g.round?.stakes ?? new Array(10).fill(0)}
-                  myEntries={g.myEntries}
                   bettingOpen={live && props.phase === "betting"}
                   balance={props.balance}
                   slots={bet.slots}

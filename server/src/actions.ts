@@ -57,7 +57,7 @@ z,
 type ActionsModule,
 type SpaceDb,
 } from "./compat";
-import { and, asc, desc, eq, gt, gte, inArray, lte, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, ne, sql } from "drizzle-orm";
 
 import * as schema from "./schema";
 
@@ -552,6 +552,31 @@ async function syncRounds(db: Db, now: number): Promise<DrawSync> {
       }
       rounds.push(round);
     }
+  }
+  // Reprice stale simulated-crowd bets on the current slot's still-open
+  // rounds. A round is created once, on first poll in its slot, and its
+  // crowd plan is inserted then with the then-current BET_RUPEES — so a
+  // round created while the slot price was ₹10 keeps crowd bets with
+  // stake 10 in the DB, and the board (which sums stored stakes) showed
+  // ₹10/entry after the price moved to ₹11. Crowd bets are synthetic
+  // (userId null, isCrowd 1), so repricing them to the current
+  // BET_RUPEES is safe. Real user bets are never touched, and settled /
+  // void rounds are never touched — bets placed at ₹10 stay ₹10 in
+  // settled history.
+  const openRoundIds = rounds
+    .filter((r) => r.status === "open")
+    .map((r) => r.id);
+  if (openRoundIds.length > 0) {
+    await db
+      .update(schema.bets)
+      .set({ stake: BET_RUPEES })
+      .where(
+        and(
+          inArray(schema.bets.roundId, openRoundIds),
+          eq(schema.bets.isCrowd, 1),
+          ne(schema.bets.stake, BET_RUPEES),
+        ),
+      );
   }
   return { slot, phase, rounds, nextDrawAt: nextDrawAt(now) };
 }
