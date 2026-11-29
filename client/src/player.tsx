@@ -886,7 +886,7 @@ function ModalShell(props: {
 
 function TermsModal(props: { onAccept: () => void; onBack: () => void }) {
   return (
-    <div className="modal-veil open" role="dialog" aria-modal="true" aria-label="Terms and conditions">
+    <div className="modal-veil open veil-clear" role="dialog" aria-modal="true" aria-label="Terms and conditions">
       <div className="modal narrow">
         <header>
           <span>TERMS &amp; CONDITIONS</span>
