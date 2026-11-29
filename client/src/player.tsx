@@ -196,7 +196,7 @@ export function PlayerApp(props: {
   // T&C "Back" dismisses the popup and the game is browsed as a guest;
   // the login popup only auto-opens after Accept.
   const [termsDismissed, setTermsDismissed] = useState(false);
-  // Flash line under the pay panel (last result / app note).
+  // Flash line under the board (last result / app note).
   const [resultFlash, setResultFlash] = useState("");
   // The player session survives a reload: the server issues 30-day
   // sessions, and the token is stored in localStorage on login and
@@ -461,7 +461,7 @@ export function PlayerApp(props: {
   return (
     <div>
       {/* Preview board: banner + info strip + game grid + teal login bar
-          + pay panel + action strip + QR + footer nav. */}
+          + action strip + QR + footer nav. */}
       <main className="board" aria-label="Ending World player dashboard">
         <EndingWorldBanner
           nextDraw={nextDrawLabel}
@@ -497,11 +497,6 @@ export function PlayerApp(props: {
           }
           onOpenLogin={(mode) => openAuth(mode)}
           onLogout={() => logout.mutate()}
-        />
-
-        <PayPanel
-          token={token}
-          onNeedLogin={() => openAuth("login")}
         />
 
         <div className="actionstrip">
@@ -1877,8 +1872,8 @@ function AboutPanel(props: {
           winning digit is paid back at 2× your stake per winning entry into the player's Winning Amount.
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
-          This build is a test-mode demo: all money is simulated, top-ups and
-          withdrawals are fake test transactions, and no real payment, live
+          This build is a test-mode demo: all money is simulated, QR
+          transfers and withdrawals are fake test transactions, and no real payment, live
           UPI payout, or SMS is involved.
         </p>
       </section>
@@ -1889,7 +1884,7 @@ function AboutPanel(props: {
       >
         <h2 className="font-bold text-[var(--text)]">How to play</h2>
         <ol className="mt-1 list-decimal space-y-1 pl-5">
-          <li>Deposit test money from Wallet — ₹50 to ₹50,000 per deposit, into your Deposit Amount.</li>
+          <li>Receive test money into your Deposit Amount by QR transfer — share your receive QR in Wallet and have another player (or the admin) scan it to send you money.</li>
           <li>
             On the Dashboard, type how many slots you want on each digit
             in the digit boxes, then press BUY for that game — each slot
@@ -1911,7 +1906,7 @@ function AboutPanel(props: {
           <li>One entry costs {inr(BET)}. Stakes are taken from your Deposit Amount first, then from your Winning Amount. You can buy entries on as many digits as you like, more than once.</li>
           <li>The digit with the fewest entries wins. Digits with no entries can't win. Ties: lowest total staked, then smallest digit.</li>
           <li>Every entry on the winning digit gets 2× its stake back into your Winning Amount, instantly. Losing stakes are lost — they were already taken when you pressed BUY.</li>
-          <li>Your money is split in two: Deposit Amount (from deposits — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
+          <li>Your money is split in two: Deposit Amount (from QR transfers — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
           <li>Claims: your Winning Amount must be more than ₹150, and you can claim at most 5 times in any 12 hours.</li>
           <li>A simulated crowd also plays each draw, so the counts are a real contest even when you play alone.</li>
         </ul>
@@ -2205,14 +2200,6 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   });
   const data: Wallet | undefined = wallet.data;
 
-  const [topAmount, setTopAmount] = useState("100");
-  const [payOpen, setPayOpen] = useState(false);
-  const [payStage, setPayStage] = useState<"choose" | "processing" | "done">(
-    "choose",
-  );
-  const [payRef, setPayRef] = useState("");
-  const [topError, setTopError] = useState("");
-
   const [wdAmount, setWdAmount] = useState("");
   const [wdUpi, setWdUpi] = useState(userUpi);
   const [wdError, setWdError] = useState("");
@@ -2222,25 +2209,6 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
     if (userUpi && !wdUpi) setWdUpi(userUpi);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [userUpi]);
-
-  const topUp = useMutation({
-    mutationFn: async (amount: number) => await api.topUp({ token, amount }),
-    onSuccess: (res) => {
-      setPayRef(res.ref);
-      setPayStage("done");
-      // Write the new balances into the cache at once — the Deposit
-      // card must show the credit now, not after the next poll.
-      applyBalances(queryClient, token, res);
-      queryClient.invalidateQueries({ queryKey: ["wallet"] });
-      queryClient.invalidateQueries({ queryKey: ["state"] });
-      queryClient.invalidateQueries({ queryKey: ["session"] });
-      queryClient.invalidateQueries({ queryKey: ["notifications"] });
-    },
-    onError: (e) => {
-      setTopError(e instanceof Error ? e.message : String(e));
-      setPayStage("choose");
-    },
-  });
 
   const withdraw = useMutation({
     mutationFn: async () =>
@@ -2317,126 +2285,18 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </div>
       </div>
 
-      {/* Deposits / top up */}
+      {/* Deposit money arrives only by QR transfer now — no manual
+          top-up. Share your receive QR below, or have another player
+          (or the admin) scan it to send you test money. */}
       <h3 className="mt-3 text-sm font-bold tracking-widest text-[var(--dim)]">
-        DEPOSIT — TOP UP (SIMULATED PAYMENT)
+        DEPOSIT — BY QR TRANSFER ONLY
       </h3>
       <p className="mt-1 text-xs text-[var(--dim)]">
-        Deposits go to your Deposit Amount only. Minimum ₹50, maximum
-        ₹50,000 at one time. Deposit Amount can be used to play but can
-        NEVER be claimed or withdrawn, no matter how large it grows.
+        Deposit Amount can only be added by QR transfer — share your
+        receive QR below, or scan another player&apos;s QR to send them
+        money. Deposit Amount can be used to play but can NEVER be claimed
+        or withdrawn, no matter how large it grows.
       </p>
-      <div className="mt-2 flex flex-wrap gap-2">
-        {[50, 100, 500, 1000, 5000].map((a) => (
-          <button
-            key={a}
-            type="button"
-            aria-label={`Top up amount ${a} rupees`}
-            onClick={() => setTopAmount(String(a))}
-            className={`mono border px-3 py-1 ${
-              topAmount === String(a)
-                ? "border-[var(--accent)] text-[var(--accent)]"
-                : "border-[var(--border)] text-[var(--dim)]"
-            }`}
-          >
-            {inr(a)}
-          </button>
-        ))}
-      </div>
-      <div className="mt-2 flex gap-2">
-        <input
-          aria-label="Top-up amount in rupees"
-          name="amount"
-          inputMode="numeric"
-          value={topAmount}
-          onChange={(e) => setTopAmount(e.target.value)}
-          className="mono w-32 border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2"
-        />
-        <button
-          type="button"
-          onClick={() => {
-            const amt = Number(topAmount);
-            if (!Number.isInteger(amt) || amt < 50 || amt > 50000) {
-              setTopError("Enter a deposit between ₹50 and ₹50,000.");
-              return;
-            }
-            setTopError("");
-            setPayStage("choose");
-            setPayOpen(true);
-          }}
-          className="flex-1 bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)]"
-        >
-          Pay {inr(Number(topAmount) || 0)} — test checkout
-        </button>
-      </div>
-      {topError && (
-        <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
-          {topError}
-        </p>
-      )}
-
-      {payOpen && (
-        <div
-          role="dialog"
-          aria-label="Simulated test payment"
-          className="mt-3 border border-[var(--accent)] bg-[var(--surface-2)] px-3 py-3"
-        >
-          {payStage === "choose" && (
-            <>
-              <p className="mono text-xs font-bold tracking-widest text-[var(--accent)]">
-                TEST CHECKOUT — NO REAL PAYMENT
-              </p>
-              <p className="mt-1 text-sm">
-                Pay <span className="mono font-bold">{inr(Number(topAmount) || 0)}</span>{" "}
-                by UPI (simulated) into your Deposit Amount. In production
-                this step would open a real payment page; here it just
-                pretends to succeed.
-              </p>
-              <div className="mt-2 flex gap-2">
-                <button
-                  type="button"
-                  onClick={() => {
-                    setPayStage("processing");
-                    setTimeout(() => topUp.mutate(Number(topAmount)), 900);
-                  }}
-                  className="flex-1 bg-[var(--win)] px-3 py-2 font-bold text-[#06130b]"
-                >
-                  Simulate successful payment
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setPayOpen(false)}
-                  className="border border-[var(--border)] px-3 py-2 text-sm text-[var(--dim)]"
-                >
-                  Cancel
-                </button>
-              </div>
-            </>
-          )}
-          {payStage === "processing" && (
-            <p className="mono text-sm text-[var(--dim)]">
-              Processing test payment…
-            </p>
-          )}
-          {payStage === "done" && (
-            <>
-              <p className="text-sm font-bold text-[var(--win)]">
-                Test payment successful — Deposit Amount credited.
-              </p>
-              <p className="mono mt-1 text-xs text-[var(--dim)]">
-                Payment ref: {payRef}
-              </p>
-              <button
-                type="button"
-                onClick={() => setPayOpen(false)}
-                className="mt-2 border border-[var(--border)] px-3 py-1 text-sm"
-              >
-                Done
-              </button>
-            </>
-          )}
-        </div>
-      )}
 
       {/* Claim winnings to UPI */}
       <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
@@ -2575,7 +2435,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         <p className="mt-2 text-sm text-[var(--dim)]">Loading…</p>
       ) : !data || data.txns.length === 0 ? (
         <p className="mt-2 text-sm text-[var(--dim)]">
-          No transactions yet. Deposit (test) to start playing.
+          No transactions yet. Receive test money by QR below to start playing.
         </p>
       ) : (
         <ul className="mt-2 divide-y divide-[var(--border)] border border-[var(--border)]">
@@ -3272,103 +3132,6 @@ function FooterNav(props: {
 }
 
 
-// Preview pay panel — top up the Deposit Amount (test mode only,
-// simulated money). Guests see the panel with a login prompt.
-function PayPanel(props: {
-  token: string;
-  onNeedLogin: () => void;
-}) {
-  const { token } = props;
-  const queryClient = useQueryClient();
-  const [amount, setAmount] = useState("100");
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
-  const topUp = useMutation({
-    mutationFn: async (amt: number) => await api.topUp({ token, amount: amt }),
-    onSuccess: (res) => {
-      setDone(
-        `Paid ${inr(Number(amount))} into your Deposit Amount (test) — ref ${res.ref}.`,
-      );
-      setError("");
-      // Write the new balances into the cache at once — the Deposit
-      // card must show the credit now, not after the next poll.
-      applyBalances(queryClient, token, res);
-      queryClient.invalidateQueries({ queryKey: ["wallet"] });
-      queryClient.invalidateQueries({ queryKey: ["state"] });
-      queryClient.invalidateQueries({ queryKey: ["session"] });
-    },
-    onError: (e) => {
-      setError(e instanceof Error ? e.message : String(e));
-      setDone("");
-    },
-  });
-  if (!token) {
-    return (
-      <section className="paypanel" aria-label="Pay and place bet">
-        <h3>💳 PAY &amp; PLACE BET — AFTER SELECTING YOUR NUMBERS</h3>
-        <div className="prow">
-          <span>Amount to pay (from your selection above)</span>
-          <span className="pamt">₹0</span>
-        </div>
-        <div className="prow" style={{ marginTop: 8 }}>
-          <span style={{ color: "#64748b", fontSize: 13 }}>
-            Login to see your balance and pay.
-          </span>
-          <button className="btn-go" type="button" onClick={props.onNeedLogin}>
-            PAY NOW &amp; PLACE BET
-          </button>
-        </div>
-        <div className="paymsg" role="status" />
-      </section>
-    );
-  }
-  return (
-    <section className="paypanel" aria-label="Pay and place bet">
-      <h3>💳 PAY — TOP UP DEPOSIT (TEST)</h3>
-      <div className="prow">
-        <span>Amount to add to your Deposit Amount</span>
-        <span className="pamt">{inr(Number(amount) || 0)}</span>
-      </div>
-      <div className="prow" style={{ marginTop: 8 }}>
-        <span style={{ color: "#64748b", fontSize: 13 }}>
-          <label htmlFor="pay-amount">Amount ₹ </label>
-          <input
-            id="pay-amount"
-            value={amount}
-            onChange={(e) => setAmount(e.target.value.replace(/[^0-9]/g, ""))}
-            inputMode="numeric"
-            style={{ width: 90, textAlign: "center" }}
-          />{" "}
-          Test mode only — simulated money. Deposit is playable but never
-          claimable (₹50 – ₹50,000 per top-up).
-        </span>
-        <button
-          className="btn-go"
-          type="button"
-          disabled={topUp.isPending}
-          onClick={() => {
-            const n = Number(amount);
-            if (!n || n < 50 || n > 50000) {
-              setError("Enter ₹50 – ₹50,000.");
-              return;
-            }
-            topUp.mutate(n);
-          }}
-        >
-          PAY NOW
-        </button>
-      </div>
-      <div
-        className="paymsg"
-        role="status"
-        style={{ color: error ? "#b91c1c" : "#0f766e" }}
-      >
-        {error || done}
-      </div>
-    </section>
-  );
-}
-
 
 // Preview Result Board overlay — digit tiles roll, then settle one game
 // at a time. Real results are one digit per game (the preview's
@@ -3533,8 +3296,11 @@ function HowToPlayModal(props: { onClose: () => void }) {
           press <b>BUY</b> for that game. Each slot is ₹11.
         </li>
         <li>
-          Press <b>PAY NOW</b> in the pay panel to top up your Deposit
-          Amount (test mode, simulated money).
+          Add money to your Deposit Amount only by <b>QR transfer</b> —
+          share your receive QR (Wallet tab, or the QR section on the
+          dashboard) and have another player or the admin scan it to send
+          you test money, or scan another player&apos;s QR to send them
+          money.
         </li>
         <li>
           The <b>least-selected digit</b> wins; win is <b>2× your stake
