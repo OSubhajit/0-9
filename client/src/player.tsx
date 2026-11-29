@@ -732,43 +732,6 @@ export function PlayerApp(props: {
 
             {tab === "dashboard" && (
               <>
-                {/* My picks this draw */}
-                <section
-                  aria-label="My picks this draw"
-                  className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
-                >
-                  <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
-                    MY PICKS — DRAW {data?.drawId ?? "—"}
-                  </h2>
-                  {!data || allMyEntries.length === 0 ? (
-                    <p className="mt-1 text-sm text-[var(--dim)]">
-                      You have no entries in this draw yet. Type how many
-                      slots you want in the digit boxes above, then press
-                      BUY — each slot costs {inr(BET)}.
-                    </p>
-                  ) : (
-                    <ul className="mt-2 space-y-1">
-                      {allMyEntries.map((m) => (
-                        <li
-                          key={`${m.game}-${m.digit}`}
-                          className="flex items-center justify-between gap-2 text-sm"
-                        >
-                          <span>
-                            {m.name} — Digit{" "}
-                            <span className="mono text-base font-bold">
-                              {m.digit}
-                            </span>
-                          </span>
-                          <span className="mono text-[var(--dim)]">
-                            {m.entries} {m.entries === 1 ? "entry" : "entries"}{" "}
-                            · {inr(m.entries * BET)} staked · wins {inr(m.entries * BET * WIN_MULT)}
-                          </span>
-                        </li>
-                      ))}
-                    </ul>
-                  )}
-                </section>
-
                 <StatsSection
                   history={data?.history ?? []}
                   wallet={wallet.data}
