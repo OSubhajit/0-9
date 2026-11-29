@@ -598,7 +598,7 @@ export function PlayerApp(props: {
                     type="button"
                     onClick={() => openAuth("login")}
                   >
-                    📷 Scan QR to Send Amount
+                    Scan QR to Send Amount
                   </button>
                   <p
                     style={{ fontSize: 12, color: "#64748b", margin: "8px 0 0" }}
