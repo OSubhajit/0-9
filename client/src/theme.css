@@ -399,9 +399,13 @@ button.c-result:hover { filter: brightness(0.97); }
 .slot .st { font-size: clamp(8.5px,1.5vw,11px); font-weight: 900; margin-top: 6px; display: inline-block; padding: 2px clamp(3px,1vw,7px); border-radius: 999px; max-width: 100%; }
 
 /* ---- BRIGHT COLOURS (2026-11-29): the site looked dull — the page
-   gold is now vivid, the dark navy board (#0f2040) is a vivid royal
-   blue, and every row / pill / button is a brighter, more saturated
-   version of its own hue. PLAYER SITE ONLY: every rule below is scoped
+   gold is now vivid, the dark navy board (#0f2040) is a DEEP blue
+   (#1e3a8a board, #16337a strips — darker and richer than the vivid
+   royal blue #1d4ed8 it replaces, still saturated, NOT the old dull
+   navy), and every row / pill / button is a brighter, more saturated
+   version of its own hue. The Terms popup's backdrop is transparent
+   (veil-clear, below) — no blue wash behind it; every other modal
+   keeps its blue veil. PLAYER SITE ONLY: every rule below is scoped
    under .player-root (the PlayerApp root div in player.tsx). The admin
    console is rendered separately and never sits under .player-root, so
    it keeps its exact current colours even for shared classes (.board,
@@ -410,7 +414,8 @@ button.c-result:hover { filter: brightness(0.97); }
    image file is untouched. The old CSS/SVG banner (.banner, .arch,
    .brand, .wheel, .chips, .banner-wrap) is the admin's banner and is
    NOT touched. Contrast was measured, not eyeballed (WCAG ratios):
-   white on royal-blue board 6.70:1, gold #ffd94d on board 4.88:1,
+   white on deep-blue board #1e3a8a 10.36:1, gold #ffd94d on board 7.54:1,
+   white on deep-blue strips #16337a 11.75:1,
    white on sangam/header #e60023 4.78:1, dark #111 on chetak #84cc16
    9.56:1 (white would be 1.98:1 — so the chetak row's text is dark),
    white on super #2563eb 5.17:1, dark #111 on pills 6.17–14.90:1,
@@ -421,21 +426,21 @@ button.c-result:hover { filter: brightness(0.97); }
 .player-root{
   --bg:#ffcf00; --surface:#fffdf4; --surface-2:#fff3bf; --text:#1a2340; --dim:#5a6478;
   --border:#e6a800; --accent:#ffcf00; --accent-ink:#1a1402; --accent-text:#1a1402;
-  --win:#00a03c; --danger:#e60023; --navy:#1d4ed8; --navy-2:#2563eb; --teal:#0e8078;
+  --win:#00a03c; --danger:#e60023; --navy:#1e3a8a; --navy-2:#16337a; --teal:#0e8078;
   --orange:#ff7a00; --orange-2:#f25c05; --gold-deep:#d99a06;
 }
-/* Royal-blue board + strips (was dull navy #0f2040 / #13294d). */
-.player-root .board{background:#1d4ed8;border-color:#1e40af}
-.player-root .board-head{background:#1e40af}
+/* Deep-blue board + strips (was vivid royal blue #1d4ed8 / #1e40af). */
+.player-root .board{background:#1e3a8a;border-color:#16337a}
+.player-root .board-head{background:#16337a}
 .player-root .board-head .sub{color:#dbeafe}
-.player-root .infostrip{background:#1e40af;border-top-color:#ffd700}
-.player-root .syncbar{background:#1e40af}
+.player-root .infostrip{background:#16337a;border-top-color:#ffd700}
+.player-root .syncbar{background:#16337a}
 .player-root .syncbar .sync-meta{color:#dbeafe}
-.player-root .balbox{background:#1e40af;border-color:#6ef2c8}
+.player-root .balbox{background:#16337a;border-color:#6ef2c8}
 .player-root .balbox .bl{color:#6ef2c8}
 .player-root .balbox.main{border-color:#ffe600}
 .player-root .balbox.main .bl{color:#ffe600}
-.player-root .footnav{background:#1e40af;border-top-color:#ffd700}
+.player-root .footnav{background:#16337a;border-top-color:#ffd700}
 /* Brighter info pills, same hues, dark text. */
 .player-root .ib-yellow{background:#ffe600}
 .player-root .ib-green{background:#2ee66b}
@@ -476,42 +481,46 @@ button.c-result:hover { filter: brightness(0.97); }
 .player-root .btn-modal{background:linear-gradient(180deg,#ff8c1a,#f25c05);border-color:#7c2d12;color:#231303}
 .player-root .btn-outline{border-color:#0e8078;color:#0e8078}
 .player-root .btn-outline:hover{background:#d6fff5}
-.player-root .btn-dark{background:#1d4ed8;border-color:#1d4ed8}
+.player-root .btn-dark{background:#1e3a8a;border-color:#1e3a8a}
 .player-root .pt-btn{background:linear-gradient(180deg,#ff8c1a,#f25c05);border-color:#7c2d12;color:#231303}
 .player-root .pt-otplink{color:#0e8078}
 .player-root .pt-welcome b{color:#0e8078}
 .player-root .pt-logincard{border-color:#ffd700}
-.player-root .pt-brandline{color:#1d4ed8}
+.player-root .pt-brandline{color:#1e3a8a}
 /* QR + account sections. */
 .player-root .paypanel{background:#fff7cc;border-top-color:#ffd700}
 .player-root .qrbox{background:#fff7cc;border-color:#ffd400}
 .player-root .qrbox h3{color:#7c2d12}
 .player-root .qrcard{border-color:#ffd400}
-.player-root .scanview{background:repeating-linear-gradient(45deg,#1d4ed8,#1d4ed8 14px,#2563eb 14px,#2563eb 28px);color:#e0eaff;border-color:#ffd700}
+.player-root .scanview{background:repeating-linear-gradient(45deg,#1e3a8a,#1e3a8a 14px,#16337a 14px,#16337a 28px);color:#e0eaff;border-color:#ffd700}
 .player-root .section{border-top-color:#ffd700}
-.player-root .section h2{color:#1d4ed8}
+.player-root .section h2{color:#1e3a8a}
 .player-root .section.alt{background:#fff3bf}
-.player-root .sugg .num{background:#1d4ed8}
+.player-root .sugg .num{background:#1e3a8a}
 .player-root .sugg .tag{background:#ffe600}
 .player-root .sugg .tag.rec{background:#4ade80;color:#14532d}
-.player-root .approval{background:#1e40af}
+.player-root .approval{background:#16337a}
 /* Shared-with-admin classes — scoped so the admin keeps its colours. */
 .player-root .modal{border-color:#ffd700}
 .player-root .modal header{background:#1e40af}
 .player-root .modal-veil{background:rgba(29,78,216,.78)}
+/* Terms popup only: NO backdrop at all — the page behind shows as it is.
+   The veil-clear class lives on TermsModal's veil in player.tsx; every
+   other modal keeps the blue wash above. */
+.player-root .modal-veil.veil-clear{background:transparent}
 .player-root .chart-table th{background:#1e40af}
 .player-root .chart-table tr.latest td{background:#ffe600}
-.player-root .tabs button{border-color:#1d4ed8;color:#1d4ed8}
+.player-root .tabs button{border-color:#1e3a8a;color:#1e3a8a}
 .player-root .tabs button.on{background:linear-gradient(180deg,#fff176,#ffcf00)}
-.player-root .otpbox{background:#fff7cc;border-color:#ff9d00;color:#1d4ed8}
-.player-root .choicebtn{background:#fff7cc;border-color:#ffd400;color:#1d4ed8}
-.player-root .choicebtn.admin{border-color:#1d4ed8}
-.player-root .btn-modal.plain{color:#1d4ed8;border-color:#1d4ed8}
+.player-root .otpbox{background:#fff7cc;border-color:#ff9d00;color:#1e3a8a}
+.player-root .choicebtn{background:#fff7cc;border-color:#ffd400;color:#1e3a8a}
+.player-root .choicebtn.admin{border-color:#1e3a8a}
+.player-root .btn-modal.plain{color:#1e3a8a;border-color:#1e3a8a}
 .player-root .mform input:focus{outline-color:#ffd700}
 .player-root .pill{background:#ffe600}
 .player-root .pill.green{background:#4ade80;color:#14532d}
 .player-root .pill.blue{background:#60a5fa;color:#172554}
 /* Result Board overlay. */
-.player-root .rb-overlay{background:#1d4ed8}
-.player-root .rb-tile{background:linear-gradient(180deg,#1d4ed8 0%,#2563eb 55%,#3b82f6 100%);border-color:#ffd700}
+.player-root .rb-overlay{background:#1e3a8a}
+.player-root .rb-tile{background:linear-gradient(180deg,#16337a 0%,#1e3a8a 55%,#2563eb 100%);border-color:#ffd700}
 .player-root .rb-status{color:#dbeafe}
