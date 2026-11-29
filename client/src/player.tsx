@@ -894,7 +894,7 @@ function TermsModal(props: { onAccept: () => void; onBack: () => void }) {
             <br />
             • Draws every 30 minutes, 9:00 AM – 9:00 PM. Betting for the first 9:00 AM draw opens 8:33 AM.
             <br />
-            • Ticket ₹11 per entry. Least-selected digit wins 2× your stake per winning entry, credited to Winning Amount.
+            • Ticket ₹11 per entry. Each winning entry pays 2× your stake, credited to Winning Amount.
             <br />
             • Deposit Amount is playable but non-withdrawable; only Winning Amount can be claimed (above ₹150, max 5 claims / 12 hrs).
             <br />
@@ -1887,10 +1887,9 @@ function AboutPanel(props: {
         <p className="mt-1 text-sm text-[var(--dim)]">
           Number Game 0–9 is a numbers game with three games — 7 SANGAM,
           7 CHETAK and 7 SUPER. Every draw, players buy entries on digits
-          from 0 to 9 in any game. When the draw closes, the digit with
-          the fewest entries wins in each game — so the winning move is to
-          pick the digit everyone else is ignoring. Every entry on the
-          winning digit is paid back at 2× your stake per winning entry into the player's Winning Amount.
+          from 0 to 9 in any game. When the draw closes, one winning digit
+          is declared in each game. Every entry on the winning digit is
+          paid back at 2× your stake per winning entry into the player's Winning Amount.
         </p>
       </section>
 
@@ -1906,7 +1905,7 @@ function AboutPanel(props: {
             in the digit boxes, then press BUY for that game — each slot
             costs ₹11, and the total is taken from your account at once.
           </li>
-          <li>Draws happen every 30 minutes, 09:00 AM – 09:00 PM IST. Betting locks 2 minutes before each draw, and the result shows for 3 minutes after the draw.</li>
+          <li>Draws happen every 30 minutes, 09:00 AM – 09:00 PM IST. Betting closes before each draw, and the result shows for 3 minutes after the draw.</li>
           <li>If your digit wins, 2× your stake per winning entry lands in your Winning Amount instantly — a ₹11 entry pays ₹22.</li>
           <li>Claim your Winning Amount to your UPI ID from Wallet — claims open above ₹150, up to your claim limit in 12 hours (5 by default — the exact limit for your account is shown in Wallet).</li>
         </ol>
@@ -1918,9 +1917,9 @@ function AboutPanel(props: {
       >
         <h2 className="font-bold text-[var(--text)]">Rules</h2>
         <ul className="mt-1 list-disc space-y-1 pl-5">
-          <li>Each draw: 25 minutes of betting, 2 minutes locked, then the result shows for 3 minutes. Draws run 09:00 AM – 09:00 PM IST only.</li>
+          <li>Each draw: 25 minutes of betting, then betting locks, then the result shows for 3 minutes. Draws run 09:00 AM – 09:00 PM IST only.</li>
           <li>One entry costs {inr(BET)}. Stakes are taken from your Deposit Amount first, then from your Winning Amount. You can buy entries on as many digits as you like, more than once.</li>
-          <li>The digit with the fewest entries wins. Digits with no entries can't win. Ties: lowest total staked, then smallest digit.</li>
+          <li>Every draw declares one winning digit per game.</li>
           <li>Every entry on the winning digit gets 2× its stake back into your Winning Amount, instantly. Losing stakes are lost — they were already taken when you pressed BUY.</li>
           <li>Your money is split in two: Deposit Amount (from QR transfers — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
           <li>Claims: your Winning Amount must be more than ₹150, and you can claim at most 5 times in any 12 hours.</li>
@@ -3085,8 +3084,7 @@ function LoginBar(props: {
       )}
       <div className="totalsrow">
         <span className="note">
-          Ticket ₹11 • Win 2× per winning entry • Least-selected digit wins
-          • Betting closes <b style={{ color: "#fef08a" }}>2 mins before</b>{" "}
+          Ticket ₹11 • Win 2× per winning entry • Betting closes before
           draw.
         </span>
         <div className="totals">
@@ -3304,7 +3302,7 @@ function HowToPlayModal(props: { onClose: () => void }) {
       <p>
         Draws run <b>every 30 minutes, 9:00 AM to 9:00 PM</b> — 25 draws a
         day. Betting for the first 9:00 AM draw opens at 8:33 AM, and
-        betting closes 2 minutes before each draw. Three games — 7 SANGAM,
+        betting closes before each draw. Three games — 7 SANGAM,
         7 CHETAK and 7 SUPER — each with its own result.
       </p>
       <ul>
@@ -3318,7 +3316,7 @@ function HowToPlayModal(props: { onClose: () => void }) {
           share your receive QR (Wallet tab, or the QR section on the dashboard) and have another player scan it to send you money, or scan another player&apos;s QR to send them money.
         </li>
         <li>
-          The <b>least-selected digit</b> wins; win is <b>2× your stake
+          If your digit wins, you get <b>2× your stake
           per winning entry</b>, credited to Winning Amount.
         </li>
         <li>

@@ -1524,7 +1524,7 @@ export const Actions = {
         throw new Error("Draws are closed. Draws run every 30 minutes from 09:00 AM to 09:00 PM IST — the next draw is at " + fmtDateTime(sync.nextDrawAt) + ".");
       }
       if (now >= round.endsAt || round.status !== "open") {
-        throw new Error("Betting has locked for this draw (2 minutes before the draw). Wait for the next draw.");
+        throw new Error("Betting has locked for this draw. Wait for the next draw.");
       }
       // One digit at most once per Buy, and a real selection.
       const seen = new Set<number>();
