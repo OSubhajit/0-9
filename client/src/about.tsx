@@ -2,29 +2,17 @@
 // ABOUT button (route /about, guest-viewable, no login). This used to
 // be the About tab inside My Account; it moved out so the account page
 // keeps only Dashboard / Wallet / Notifications / Profile. The content
-// is unchanged: about text, how to play, rules, and Account & password.
-// The informational sections show for everyone. The Account & password
-// block shows the account only for a logged-in player (the session is
-// restored from the same localStorage token the dashboard uses); a
-// guest sees a login prompt there instead — password reset is never
-// exposed without a session, mirroring how the QR section handles
-// guests. Vercel rewrites /about to index.html so the SPA boots here.
-import { useEffect, useState } from "react";
-import { useQuery } from "@tanstack/react-query";
-import { api } from "./api";
-import {
-  BET,
-  TOKEN_KEY,
-  inr,
-  ResetPasswordModal,
-  type SessionUser,
-} from "./player";
+// is the public informational sections only: about text, how to play,
+// and rules. The Account & password block was removed from here (the
+// user asked for it out) — password reset stays reachable from the
+// login popup ("Forgot password? Reset password"), and name/UPI edits
+// stay in the Profile section of My Account. The page needs no session
+// at all now, so it makes no API calls. Vercel rewrites /about to
+// index.html so the SPA boots here.
+import { useEffect } from "react";
+import { BET, inr } from "./player";
 
-function AboutPanel(props: {
-  user: SessionUser | null;
-  accountLoading: boolean;
-  onResetPassword: () => void;
-}) {
+function AboutPanel() {
   return (
     <div className="mt-3 space-y-3">
       <section
@@ -74,97 +62,14 @@ function AboutPanel(props: {
           <li>Crowd entries also play each draw, so the counts are a real contest even when you play alone.</li>
         </ul>
       </section>
-
-      <section
-        aria-label="Account and password"
-        className="border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
-      >
-        <h2 className="text-base font-bold">Account &amp; password</h2>
-        {props.accountLoading ? (
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Loading your account…
-          </p>
-        ) : props.user ? (
-          <>
-            <p className="mono mt-1 text-sm text-[var(--dim)]">
-              {props.user.phone}
-              {props.user.name ? ` · ${props.user.name}` : ""}
-              {props.user.upiId ? ` · ${props.user.upiId}` : ""}
-            </p>
-            <p className="mt-1 text-sm text-[var(--dim)]">
-              {props.user.hasPassword
-                ? "You have a password set. You can log in with OTP or with your password."
-                : "You don't have a password set yet. Resetting below lets you set one — verify with the OTP."}
-            </p>
-            <button
-              type="button"
-              onClick={props.onResetPassword}
-              className="mt-3 w-full border border-[var(--accent)] px-3 py-2 font-bold text-[var(--accent)]"
-            >
-              Reset password
-            </button>
-            <p className="mt-2 text-xs text-[var(--dim)]">
-              Password reset is also available from the login popup — tap
-              "Forgot password? Reset password" there. Name and UPI ID can be
-              edited in the Profile section.
-            </p>
-          </>
-        ) : (
-          <>
-            <p className="mt-1 text-sm text-[var(--dim)]">
-              Log in to see your account and reset your password.
-            </p>
-            <button
-              type="button"
-              onClick={() =>
-                window.open("/my-account", "_blank", "noopener")
-              }
-              className="mt-3 w-full border border-[var(--accent)] px-3 py-2 font-bold text-[var(--accent)]"
-            >
-              Log in
-            </button>
-            <p className="mt-2 text-xs text-[var(--dim)]">
-              Password reset is also available from the login popup — tap
-              "Forgot password? Reset password" there.
-            </p>
-          </>
-        )}
-      </section>
     </div>
   );
 }
 
 export function AboutPage() {
-  const [resetOpen, setResetOpen] = useState(false);
-  // Same session restore as the dashboard: the player token lives in
-  // localStorage and is revalidated by the getSession query. No token
-  // (or an expired one) means a guest — the page still renders, with
-  // a login prompt in place of the Account & password block.
-  const [token, setToken] = useState(
-    () => localStorage.getItem(TOKEN_KEY) ?? "",
-  );
-
   useEffect(() => {
     document.title = "About — Ending World";
   }, []);
-
-  const session = useQuery({
-    queryKey: ["session", token],
-    queryFn: () => api.getSession({ token }),
-    enabled: token.length > 0,
-  });
-  const user = session.data?.user ?? null;
-  const accountLoading = token.length > 0 && session.isPending;
-
-  // A restored token that no longer validates (expired after 30 days,
-  // or logged out from another tab) is dropped so the page settles as
-  // a guest instead of a half-logged-in shell — same as the dashboard.
-  useEffect(() => {
-    if (token && session.isSuccess && !session.data?.user) {
-      localStorage.removeItem(TOKEN_KEY);
-      setToken("");
-    }
-  }, [token, session.isSuccess, session.data]);
 
   return (
     <div className="chart-page">
@@ -172,17 +77,7 @@ export function AboutPage() {
         <a href="/">‹ Back to Ending World</a>
       </p>
       <h1>About</h1>
-      <AboutPanel
-        user={user}
-        accountLoading={accountLoading}
-        onResetPassword={() => setResetOpen(true)}
-      />
-      {resetOpen && user && (
-        <ResetPasswordModal
-          initialPhone={user.phone}
-          onClose={() => setResetOpen(false)}
-        />
-      )}
+      <AboutPanel />
       <p className="chart-foot">Ending World • About</p>
     </div>
   );
