@@ -185,6 +185,28 @@ function Dice() {
   );
 }
 
+// The banner image on its own (player site, 2026-11-29): the player
+// renders this OUTSIDE the navy `.board`, directly on the gold page
+// background, so the image's transparent top corners — and the thin
+// transparent margin below the artwork's white base line — show gold,
+// not the navy board (#0f2040) that used to show through them. The
+// file is unchanged: same trimmed image, natural 3:1 aspect, no
+// stretch, no distortion. `.banner-outside` is exactly the board's
+// width (max 1180px) with 3px side padding (the board's border
+// width), so the image displays at exactly the board's inner width
+// at every viewport, centred, same size as before.
+export function EndingWorldImage() {
+  return (
+    <div className="banner-outside">
+      <img
+        src="/ending-world-banner.webp"
+        className="banner-img"
+        alt="Ending World"
+      />
+    </div>
+  );
+}
+
 export function EndingWorldBanner(props: {
   nextDraw: string;
   todayDate: string;
@@ -198,6 +220,10 @@ export function EndingWorldBanner(props: {
   imageBanner?: boolean;
 }) {
   if (props.imageBanner) {
+    // The banner image itself is rendered by the player OUTSIDE the
+    // navy board (see EndingWorldImage above) so its transparent
+    // corners show the gold page, not the navy board. This branch
+    // renders only the info strip, which stays inside the board.
     // The banner area is the image itself, exactly as provided: no
     // stretching, no distortion, no cropping — it scales down
     // proportionally only to fit (max-width:100%, height:auto) and is
@@ -207,13 +233,6 @@ export function EndingWorldBanner(props: {
     // part of the banner area.
     return (
       <>
-        <div className="banner-wrap banner-wrap-img">
-          <img
-            src="/ending-world-banner.webp"
-            className="banner-img"
-            alt="Ending World"
-          />
-        </div>
         {!props.compact && (
           <section className="infostrip" aria-label="Draw information">
             <div className="infobox ib-yellow">
