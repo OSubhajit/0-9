@@ -24,6 +24,7 @@
 import { lazy, Suspense, useState } from "react";
 import { PlayerApp } from "./player";
 import { ResultChartPage } from "./resultchart";
+import { AboutPage } from "./about";
 
 // The admin console is NOT part of the player bundle: it loads as a
 // separate chunk only after the hidden entry unlocks it (OTP for the
@@ -74,6 +75,15 @@ export function App() {
   // window there. Vercel rewrites /my-account to index.html too.
   if (path === "/my-account") {
     return <PlayerApp onAdminUnlocked={(t) => setAdminToken(t)} startOnAccount />;
+  }
+
+  // Standalone About page: the dashboard's ABOUT button opens /about
+  // in a new tab, and the page loads directly by URL with no login
+  // (about, how to play and rules are public; the Account & password
+  // block shows a login prompt for guests). Vercel rewrites /about
+  // to index.html too.
+  if (path === "/about") {
+    return <AboutPage />;
   }
 
   return (
