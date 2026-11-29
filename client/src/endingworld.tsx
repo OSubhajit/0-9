@@ -187,12 +187,9 @@ function Dice() {
 
 export function EndingWorldBanner(props: {
   nextDraw: string;
-  nextDrawSub?: string;
   todayDate: string;
   nowTime: string;
-  windowStatus?: string;
   timeToDraw: string;
-  drawNoLabel?: string;
   drawsOpen: boolean;
   compact?: boolean;
 }) {
@@ -219,19 +216,19 @@ export function EndingWorldBanner(props: {
             two rows deep, instead of the old single row of small
             chips. */}
         <div className="chips left" aria-hidden="true">
-          <svg style={{ width: "clamp(18px,3vw,36px)", transform: "rotate(-12deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(17px,2.9vw,34px)", transform: "rotate(8deg) translateY(-6px)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg style={{ width: "clamp(16px,2.7vw,32px)", transform: "rotate(-6deg)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
-          <svg style={{ width: "clamp(15px,2.6vw,30px)", transform: "rotate(14deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(14px,2.4vw,28px)", transform: "rotate(-10deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg style={{ width: "clamp(14px,2.3vw,26px)", transform: "rotate(6deg) translateY(-4px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(27px,4.5vw,54px)", transform: "rotate(-12deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(26px,4.35vw,51px)", transform: "rotate(8deg) translateY(-9px)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(24px,4.05vw,48px)", transform: "rotate(-6deg)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(23px,3.9vw,45px)", transform: "rotate(14deg) translateY(-12px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(21px,3.6vw,42px)", transform: "rotate(-10deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(21px,3.45vw,39px)", transform: "rotate(6deg) translateY(-6px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
         </div>
         <div className="chips right" aria-hidden="true">
-          <svg style={{ width: "clamp(17px,2.9vw,34px)", transform: "rotate(10deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(16px,2.7vw,32px)", transform: "rotate(-8deg) translateY(-6px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
-          <svg style={{ width: "clamp(18px,3vw,36px)", transform: "rotate(6deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg style={{ width: "clamp(14px,2.4vw,28px)", transform: "rotate(-12deg) translateY(-7px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(15px,2.6vw,30px)", transform: "rotate(9deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(26px,4.35vw,51px)", transform: "rotate(10deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(24px,4.05vw,48px)", transform: "rotate(-8deg) translateY(-9px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(27px,4.5vw,54px)", transform: "rotate(6deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(21px,3.6vw,42px)", transform: "rotate(-12deg) translateY(-11px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(23px,3.9vw,45px)", transform: "rotate(9deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
         </div>
         <div className="brand">ENDING WORLD</div>
       </div>
@@ -241,22 +238,18 @@ export function EndingWorldBanner(props: {
           <div className="infobox ib-yellow">
             <div className="lab">Next Draw Time</div>
             <div className="val">{props.nextDraw}</div>
-            <div className="sub">{props.nextDrawSub ?? "Every 30 mins"}</div>
           </div>
           <div className="infobox ib-green">
             <div className="lab">Today Date</div>
             <div className="val">{props.todayDate}</div>
-            <div className="sub">Betting opens 8:33 AM • Draws 9 AM–9 PM</div>
           </div>
-          <div className="infobox ib-sky">
+          <div className="infobox ib-pink">
             <div className="lab">Now Time</div>
             <div className="val">{props.nowTime}</div>
-            <div className="sub">{props.windowStatus ?? (props.drawsOpen ? "Betting open" : "Draws closed")}</div>
           </div>
-          <div className="infobox ib-rose">
+          <div className="infobox ib-orange">
             <div className="lab">Time To Draw</div>
             <div className="val">{props.drawsOpen ? props.timeToDraw : "—"}</div>
-            <div className="sub">{props.drawNoLabel ?? "Draw # — of 25 today"}</div>
           </div>
         </section>
       )}
