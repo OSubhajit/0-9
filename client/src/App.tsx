@@ -25,6 +25,7 @@ import { lazy, Suspense, useState } from "react";
 import { PlayerApp } from "./player";
 import { ResultChartPage } from "./resultchart";
 import { AboutPage } from "./about";
+import { ProfilePage } from "./profile";
 
 // The admin console is NOT part of the player bundle: it loads as a
 // separate chunk only after the hidden entry unlocks it (OTP for the
@@ -83,6 +84,15 @@ export function App() {
   // to index.html too.
   if (path === "/about") {
     return <AboutPage />;
+  }
+
+  // Standalone Profile page: the dashboard's PROFILE button opens
+  // /profile in the SAME tab, and the page loads directly by URL.
+  // Logged in, it shows the Profile section; a guest gets the login
+  // window there (Terms are skipped on this page, like /my-account).
+  // Vercel rewrites /profile to index.html too.
+  if (path === "/profile") {
+    return <ProfilePage onAdminUnlocked={(t) => setAdminToken(t)} />;
   }
 
   return (
