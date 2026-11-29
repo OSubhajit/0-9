@@ -408,7 +408,7 @@ export function QrPanel(props: {
     const payString = payInput.trim();
     const amount = Number(amountInput);
     if (!payString) {
-      setSendError("Scan a QR code or type a test pay string first.");
+      setSendError("Scan a QR code or type a pay string first.");
       setSendDone("");
       return;
     }
@@ -423,14 +423,14 @@ export function QrPanel(props: {
     try {
       const res = await props.sendFn({ payString, amount });
       setSendDone(
-        `Sent ₹${res.amount} (test money) to ${res.recipientName || res.recipientPhone} · ref ${res.ref}.`,
+        `Sent ₹${res.amount} to ${res.recipientName || res.recipientPhone} · ref ${res.ref}.`,
       );
       setPayInput("");
       setAmountInput("");
       props.onSent();
     } catch (e) {
       setSendError(
-        e instanceof Error ? e.message : "The test send could not be completed.",
+        e instanceof Error ? e.message : "The send could not be completed.",
       );
       setSendDone("");
     } finally {
@@ -444,12 +444,9 @@ export function QrPanel(props: {
       className="mt-4 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
     >
       <h3 className="text-base font-bold">{props.heading}</h3>
-      <p className="mt-1 text-sm font-bold text-[var(--accent)]">
-        Demo QR — simulated test money only, no real payment.
-      </p>
       <p className="mt-1 text-xs text-[var(--dim)]">
         {props.receiveHint} The code below is yours: another player scans it
-        (or types the string under it) to send you test money into your
+        (or types the string under it) to send you money into your
         Deposit Amount.
       </p>
 
@@ -514,7 +511,7 @@ export function QrPanel(props: {
             htmlFor="qr-pay-string"
             className="mt-3 block text-xs text-[var(--dim)]"
           >
-            Or type / paste a test pay string
+            Or type / paste a pay string
           </label>
           <input
             id="qr-pay-string"
@@ -544,7 +541,7 @@ export function QrPanel(props: {
             disabled={sending}
             className="mt-2 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
           >
-            {sending ? "Sending…" : "Send test money by QR"}
+            {sending ? "Sending…" : "Send money by QR"}
           </button>
           {sendError && (
             <p role="alert" className="mt-1 text-sm text-[var(--danger)]">

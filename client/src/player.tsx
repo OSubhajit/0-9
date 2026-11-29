@@ -458,7 +458,7 @@ export function PlayerApp(props: {
     shownResultRef.current = data.drawId;
     setResultBoard({ drawId: data.drawId, results: res });
     setResultFlash(
-      `🎉 Draw declared: ${res.map((r) => `${r.name} ${r.finalDigit}`).join(" • ")} — same on player & admin`,
+      `🎉 Draw declared: ${res.map((r) => `${r.name} ${r.finalDigit}`).join(" • ")}`,
     );
   }, [phase, data?.drawId, data?.games]);
 
@@ -550,9 +550,7 @@ export function PlayerApp(props: {
                   >
                     Show this QR to <b>receive</b> amount into your account,
                     or scan another player&apos;s QR to <b>send</b> amount
-                    from your balance. Editing any player&apos;s amount is{" "}
-                    <b>admin panel only</b> — players cannot edit amounts
-                    here.
+                    from your balance. Amounts are managed by the game team — players cannot edit amounts here.
                   </p>
                   <button
                     className="btn-dark"
@@ -613,8 +611,7 @@ export function PlayerApp(props: {
             </button>
           </div>
           <div className="board-head">
-            <span>YOUR ACCOUNT — TEST MODE</span>
-            <span className="badge dark">TEST MODE</span>
+            <span>YOUR ACCOUNT</span>
           </div>
           <div style={{ background: "#fff", padding: "14px 16px 18px" }}>
           <>
@@ -622,7 +619,7 @@ export function PlayerApp(props: {
             <div className="mt-3 grid grid-cols-2 gap-2">
               <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
                 <p className="text-[11px] tracking-widest text-[var(--dim)]">
-                  DEPOSIT AMOUNT (TEST)
+                  DEPOSIT AMOUNT
                 </p>
                 <p className="mono text-2xl font-bold text-[var(--accent)]">
                   {inr(data?.myDepositBalance ?? user.depositBalance)}
@@ -633,7 +630,7 @@ export function PlayerApp(props: {
               </div>
               <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
                 <p className="text-[11px] tracking-widest text-[var(--dim)]">
-                  WINNING AMOUNT (TEST)
+                  WINNING AMOUNT
                 </p>
                 <p className="mono text-2xl font-bold text-[var(--win)]">
                   {inr(data?.myWinningBalance ?? user.winningBalance)}
@@ -789,9 +786,6 @@ export function PlayerApp(props: {
       )}
 
       <p className="legal">
-        TEST MODE — SIMULATED MONEY ONLY. No real payments, no live UPI
-        payouts, no SMS. OTPs are shown on screen in test mode.
-        <br />
         Purchase of lottery using this website is strictly prohibited in the
         states where lotteries are banned. You must be above 18 years to
         play.
@@ -904,7 +898,6 @@ function TermsModal(props: { onAccept: () => void; onBack: () => void }) {
             <br />
             • Deposit Amount is playable but non-withdrawable; only Winning Amount can be claimed (above ₹150, max 5 claims / 12 hrs).
             <br />
-            • This is a test build — all money shown is test money: no real payments, no live UPI payouts, no SMS.
           </p>
           <button className="btn-modal" type="button" onClick={props.onAccept}>
             Accept &amp; Continue
@@ -962,7 +955,7 @@ function AuthModal(props: {
     : adminGrant
       ? adminStep === "choice"
         ? "YOUR NUMBER IS VERIFIED ✅"
-        : "ADMIN PASSWORD"
+        : "CONSOLE PASSWORD"
       : mode === "signup"
         ? "SIGN UP — FIRST TIME"
         : "WELCOME BACK — LOGIN";
@@ -1077,10 +1070,9 @@ function AdminChoiceStep(props: {
   return (
     <div>
       <p style={{ margin: 0 }}>
-        Your admin number is verified. Which side do you want to open?{" "}
+        Your number is verified. Which side do you want to open?{" "}
         <small style={{ color: "#64748b" }}>
-          (Shown only for the admin number — all other players go straight to
-          the Player site.)
+          (Shown only for this number — all other players go straight to the Player site.)
         </small>
       </p>
       <button
@@ -1097,8 +1089,8 @@ function AdminChoiceStep(props: {
         type="button"
         onClick={props.onAdminChosen}
       >
-        🛠 Open Admin Panel
-        <small>Manage game money &amp; player accounts — admin password required</small>
+        🛠 Open Console
+        <small>Manage game money &amp; player accounts — password required</small>
       </button>
       <button className="btn-modal plain" type="button" onClick={props.onCancel}>
         ← Back — View Game Without Login
@@ -1144,27 +1136,26 @@ function AdminPasswordStep(props: {
   return (
     <div>
       <p style={{ margin: 0 }}>
-        You chose the admin panel. Enter the admin password to open it —
-        it is checked on the server.
+        You chose the console. Enter the password to open it — it is checked on the server.
       </p>
       <form
         onSubmit={(e) => {
           e.preventDefault();
           if (!password) {
-            setError("Enter the admin password.");
+            setError("Enter the password.");
             return;
           }
           setError("");
           submit.mutate();
         }}
       >
-        <label htmlFor="ap-password">Admin password</label>
+        <label htmlFor="ap-password">Console password</label>
         <input
           id="ap-password"
           name="password"
           type="password"
           autoComplete="off"
-          placeholder="Admin password"
+          placeholder="Console password"
           value={password}
           onChange={(e) => setPassword(e.target.value)}
         />
@@ -1173,7 +1164,7 @@ function AdminPasswordStep(props: {
           disabled={submit.isPending}
           className="btn-modal"
         >
-          {submit.isPending ? "Checking…" : "Open admin console"}
+          {submit.isPending ? "Checking…" : "Open console"}
         </button>
         <button
           type="button"
@@ -1240,8 +1231,7 @@ function SignupForm(props: {
     <div>
       <h2 className="text-lg font-bold">Sign up — first time here</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Create your test account with your mobile number. Test mode: no SMS
-        is sent, the OTP appears on this screen.
+        Create your account with your mobile number. The OTP appears on this screen.
       </p>
       {step === "details" ? (
         <form
@@ -1296,7 +1286,7 @@ function SignupForm(props: {
             className={inputCls}
           />
           <label htmlFor="su-upi" className={labelCls}>
-            UPI ID for test withdrawals (optional)
+            UPI ID for withdrawals (optional)
           </label>
           <input
             id="su-upi"
@@ -1325,7 +1315,7 @@ function SignupForm(props: {
             disabled={requestOtp.isPending}
             className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)] disabled:opacity-50"
           >
-            {requestOtp.isPending ? "Sending…" : "Get test OTP to verify"}
+            {requestOtp.isPending ? "Sending…" : "Get OTP to verify"}
           </button>
         </form>
       ) : (
@@ -1341,7 +1331,7 @@ function SignupForm(props: {
           }}
         >
           <p className="mono mt-2 border border-dashed border-[var(--accent)] px-3 py-2 text-center text-lg font-bold text-[var(--accent)]">
-            TEST OTP for {phone}: {demoCode}
+            OTP for {phone}: {demoCode}
           </p>
           <label htmlFor="su-otp" className={labelCls}>
             Enter OTP to create your account
@@ -1443,8 +1433,7 @@ function LoginForm(props: {
     <div>
       <h2 className="text-lg font-bold">Log in — welcome back</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Log in on every visit to open your dashboard. Test mode: no SMS is
-        sent, the OTP appears on this screen.
+        Log in on every visit to open your dashboard. The OTP appears on this screen.
       </p>
 
       <div className="mt-3 grid grid-cols-2 border border-[var(--border)]">
@@ -1502,7 +1491,7 @@ function LoginForm(props: {
             disabled={requestOtp.isPending}
             className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)] disabled:opacity-50"
           >
-            {requestOtp.isPending ? "Sending…" : "Get test OTP"}
+            {requestOtp.isPending ? "Sending…" : "Get OTP"}
           </button>
         </form>
       )}
@@ -1520,7 +1509,7 @@ function LoginForm(props: {
           }}
         >
           <p className="mono mt-2 border border-dashed border-[var(--accent)] px-3 py-2 text-center text-lg font-bold text-[var(--accent)]">
-            TEST OTP for {phone}: {demoCode}
+            OTP for {phone}: {demoCode}
           </p>
           <label htmlFor="li-otp" className={labelCls}>
             Enter OTP
@@ -1672,8 +1661,7 @@ function ResetPasswordFlow(props: {
     <div>
       <h2 className="text-lg font-bold">Reset password</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Enter your registered mobile number, verify the test OTP shown on
-        screen, and set a new password. Test mode: no SMS is sent.
+        Enter your registered mobile number, verify the OTP shown on screen, and set a new password.
       </p>
 
       {step === "phone" && (
@@ -1706,7 +1694,7 @@ function ResetPasswordFlow(props: {
             disabled={requestOtp.isPending}
             className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)] disabled:opacity-50"
           >
-            {requestOtp.isPending ? "Sending…" : "Get test OTP"}
+            {requestOtp.isPending ? "Sending…" : "Get OTP"}
           </button>
         </form>
       )}
@@ -1728,7 +1716,7 @@ function ResetPasswordFlow(props: {
           }}
         >
           <p className="mono mt-2 border border-dashed border-[var(--accent)] px-3 py-2 text-center text-lg font-bold text-[var(--accent)]">
-            TEST OTP for {phone}: {demoCode}
+            OTP for {phone}: {demoCode}
           </p>
           <label htmlFor="rp-otp" className={labelCls}>
             Enter OTP
@@ -1850,10 +1838,10 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
         : "—",
     ],
     ["NET (RECENT ROUNDS)", `${returnedRecent - stakedRecent >= 0 ? "+" : "−"}${inr(Math.abs(returnedRecent - stakedRecent))}`],
-    ["TOTAL DEPOSITED (TEST)", inr(deposited)],
+    ["TOTAL DEPOSITED", inr(deposited)],
     ["TOTAL WAGERED", inr(wagered)],
     ["TOTAL WON (2× WINS)", inr(won)],
-    ["TOTAL CLAIMED FROM WINNINGS (TEST)", inr(withdrawn)],
+    ["TOTAL CLAIMED FROM WINNINGS", inr(withdrawn)],
   ];
 
   return (
@@ -1904,11 +1892,6 @@ function AboutPanel(props: {
           pick the digit everyone else is ignoring. Every entry on the
           winning digit is paid back at 2× your stake per winning entry into the player's Winning Amount.
         </p>
-        <p className="mt-2 text-sm text-[var(--dim)]">
-          This build is a test-mode demo: all money is simulated, QR
-          transfers and withdrawals are fake test transactions, and no real payment, live
-          UPI payout, or SMS is involved.
-        </p>
       </section>
 
       <section
@@ -1917,7 +1900,7 @@ function AboutPanel(props: {
       >
         <h2 className="font-bold text-[var(--text)]">How to play</h2>
         <ol className="mt-1 list-decimal space-y-1 pl-5">
-          <li>Receive test money into your Deposit Amount by QR transfer — share your receive QR in Wallet and have another player (or the admin) scan it to send you money.</li>
+          <li>Receive money into your Deposit Amount by QR transfer — share your receive QR in Wallet and have another player scan it to send you money.</li>
           <li>
             On the Dashboard, type how many slots you want on each digit
             in the digit boxes, then press BUY for that game — each slot
@@ -1941,7 +1924,7 @@ function AboutPanel(props: {
           <li>Every entry on the winning digit gets 2× its stake back into your Winning Amount, instantly. Losing stakes are lost — they were already taken when you pressed BUY.</li>
           <li>Your money is split in two: Deposit Amount (from QR transfers — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
           <li>Claims: your Winning Amount must be more than ₹150, and you can claim at most 5 times in any 12 hours.</li>
-          <li>A simulated crowd also plays each draw, so the counts are a real contest even when you play alone.</li>
+          <li>Crowd entries also play each draw, so the counts are a real contest even when you play alone.</li>
         </ul>
       </section>
 
@@ -1958,7 +1941,7 @@ function AboutPanel(props: {
         <p className="mt-1 text-sm text-[var(--dim)]">
           {props.user.hasPassword
             ? "You have a password set. You can log in with OTP or with your password."
-            : "You don't have a password set yet. Resetting below lets you set one — verify with the test OTP."}
+            : "You don't have a password set yet. Resetting below lets you set one — verify with the OTP."}
         </p>
         <button
           type="button"
@@ -2252,7 +2235,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       }),
     onSuccess: (res) => {
       setWdDone(
-        `Claim started from your Winning Amount — ref ${res.ref}. Claims used in the last 12 hours: ${res.claimsUsed} of ${res.claimsLimit}. It will flip to Paid in a few seconds (simulated).`,
+        `Claim started from your Winning Amount — ref ${res.ref}. Claims used in the last 12 hours: ${res.claimsUsed} of ${res.claimsLimit}. It will flip to Paid in a few seconds.`,
       );
       setWdError("");
       setWdAmount("");
@@ -2271,13 +2254,13 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   });
 
   const kindLabel: Record<string, string> = {
-    topup: "Deposit (test)",
+    topup: "Deposit",
     bet: "Entry",
     win: "Win 2× per entry → Winning Amount",
-    withdraw: "Claim — winnings (test)",
-    admin_adjust: "Admin balance adjustment",
-    qr_send: "QR test send",
-    qr_receive: "QR test receive",
+    withdraw: "Claim — winnings",
+    admin_adjust: "Balance adjustment",
+    qr_send: "QR send",
+    qr_receive: "QR receive",
   };
 
   const claim = data?.claim;
@@ -2290,7 +2273,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       aria-label="Wallet"
       className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
     >
-      <h2 className="text-base font-bold">Wallet — test mode</h2>
+      <h2 className="text-base font-bold">Wallet</h2>
 
       {/* The two amounts, always separate */}
       <div className="mt-2 grid grid-cols-2 gap-2">
@@ -2333,7 +2316,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
 
       {/* Claim winnings to UPI */}
       <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
-        CLAIM WINNINGS — WITHDRAW TO UPI (SIMULATED PAYOUT)
+        CLAIM WINNINGS — WITHDRAW TO UPI
       </h3>
       {data && claim && (
         <div className="mt-2 border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm">
@@ -2415,7 +2398,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
           disabled={withdraw.isPending}
           className="mt-2 w-full border border-[var(--accent)] px-3 py-2 font-bold text-[var(--accent)] disabled:opacity-50"
         >
-          {withdraw.isPending ? "Starting…" : "Claim winnings (test payout)"}
+          {withdraw.isPending ? "Starting…" : "Claim winnings"}
         </button>
       </form>
       {wdError && (
@@ -2468,7 +2451,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         <p className="mt-2 text-sm text-[var(--dim)]">Loading…</p>
       ) : !data || data.txns.length === 0 ? (
         <p className="mt-2 text-sm text-[var(--dim)]">
-          No transactions yet. Receive test money by QR below to start playing.
+          No transactions yet. Receive money by QR below to start playing.
         </p>
       ) : (
         <ul className="mt-2 divide-y divide-[var(--border)] border border-[var(--border)]">
@@ -2520,7 +2503,7 @@ function PlayerQrSection({ token }: { token: string }) {
   };
   return (
     <QrPanel
-      heading="QR — send & receive test money"
+      heading="QR — send & receive money"
       payString={code.data?.payString ?? null}
       identifier={code.data?.identifier ?? ""}
       receiveHint="Show this code to another player."
@@ -2588,7 +2571,7 @@ function NotificationsPanel({ token }: { token: string }) {
         </button>
       </div>
       <p className="mt-1 text-xs text-[var(--dim)]">
-        In-app notifications only — test mode, no SMS is sent.
+        In-app notifications only.
         {unread > 0 ? ` ${unread} unread.` : ""}
       </p>
       {markError && (
@@ -2682,11 +2665,11 @@ function ProfilePanel(props: {
     ],
     ["PASSWORD", props.user.hasPassword ? "Set" : "Not set — OTP login only"],
     [
-      "DEPOSIT AMOUNT (TEST)",
+      "DEPOSIT AMOUNT",
       `${inr(props.user.depositBalance)} — non-withdrawable`,
     ],
-    ["WINNING AMOUNT (TEST)", inr(props.user.winningBalance)],
-    ["TOTAL BALANCE (TEST)", inr(props.user.balance)],
+    ["WINNING AMOUNT", inr(props.user.winningBalance)],
+    ["TOTAL BALANCE", inr(props.user.balance)],
   ];
 
   return (
@@ -2787,8 +2770,7 @@ function ProfilePanel(props: {
         </button>
       </div>
       <p className="mt-2 text-xs text-[var(--dim)]">
-        Password reset verifies your registered mobile number with a test OTP
-        shown on screen — no SMS is sent in test mode.
+        Password reset verifies your registered mobile number with an OTP shown on screen.
       </p>
     </section>
   );
@@ -3243,7 +3225,7 @@ function ResultBoardOverlay(props: {
         </div>
         <div className="rb-status">
           {settled.length === props.results.length || reduced
-            ? "RESULT DECLARED — SAME ON PLAYER & ADMIN"
+            ? "RESULT DECLARED"
             : "RESULT ROLLING…"}
         </div>
       </div>
@@ -3333,10 +3315,7 @@ function HowToPlayModal(props: { onClose: () => void }) {
         </li>
         <li>
           Add money to your Deposit Amount only by <b>QR transfer</b> —
-          share your receive QR (Wallet tab, or the QR section on the
-          dashboard) and have another player or the admin scan it to send
-          you test money, or scan another player&apos;s QR to send them
-          money.
+          share your receive QR (Wallet tab, or the QR section on the dashboard) and have another player scan it to send you money, or scan another player&apos;s QR to send them money.
         </li>
         <li>
           The <b>least-selected digit</b> wins; win is <b>2× your stake
