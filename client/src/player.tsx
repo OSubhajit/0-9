@@ -470,6 +470,7 @@ export function PlayerApp(props: {
       {!accountOpen && (
       <main className="board" aria-label="Ending World player dashboard">
         <EndingWorldBanner
+          imageBanner
           nextDraw={nextDrawLabel}
           todayDate={dateShort(serverNow)}
           nowTime={time12Sec(serverNow)}
