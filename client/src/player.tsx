@@ -3,7 +3,7 @@ import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { applyBalances, applyDepositBalance } from "./balances";
 import { QrPanel } from "./qr";
-import { EndingWorldBanner, PokerTableIntro } from "./endingworld";
+import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingworld";
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -468,7 +468,14 @@ export function PlayerApp(props: {
           + action strip + QR + footer nav. Hidden while the separate
           My Account page is open. */}
       {!accountOpen && (
-      <main className="board" aria-label="Ending World player dashboard">
+      <>
+      {/* The banner image sits OUTSIDE the navy board, directly on the
+          gold page background — its transparent top corners used to
+          show the navy board (#0f2040) through them. Same image, same
+          displayed size (see .banner-outside), only the blue behind
+          it is gone. */}
+      <EndingWorldImage />
+      <main className="board board-banner-out" aria-label="Ending World player dashboard">
         <EndingWorldBanner
           imageBanner
           nextDraw={nextDrawLabel}
@@ -591,6 +598,7 @@ export function PlayerApp(props: {
           }
         />
       </main>
+      </>
       )}
 
       {user && accountOpen && (
