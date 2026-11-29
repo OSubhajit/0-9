@@ -197,34 +197,41 @@ export function EndingWorldBanner(props: {
   compact?: boolean;
 }) {
   return (
-    <>
+    <div className="banner-wrap">
       <ChipDefs />
+      {/* Navy semicircular dome straddling the banner's top edge, like
+          the Play India reference: its flat base sits on the navy
+          banner's top edge and the dome rises into the gold field
+          above. The four suits are arranged around the two big 3D
+          dice inside the dome; the dice overlap the dome's base a
+          little, sitting on the banner's top edge. */}
+      <div className="arch" aria-hidden="true">
+        <span className="suit s-diamond">&#9830;</span>
+        <span className="suit s-spade">&#9824;</span>
+        <span className="suit s-heart">&#9829;</span>
+        <span className="suit s-club">&#9827;</span>
+        <Dice />
+      </div>
       <div className="banner">
-        {/* Gold field at the very top of the banner, like the reference
-            image: the navy dome below rises out of the navy banner into
-            this gold band. */}
-        <div className="banner-gold" aria-hidden="true" />
         <RouletteWheel />
+        {/* Poker-chip piles at the bottom corners, like the reference:
+            stacked green / red / blue chips leaning on each other,
+            two rows deep, instead of the old single row of small
+            chips. */}
         <div className="chips left" aria-hidden="true">
-          <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg width="78" height="78" viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
-          <svg width="62" height="62" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(40px,7vw,84px)", transform: "rotate(-12deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(38px,6.6vw,78px)", transform: "rotate(8deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(36px,6.2vw,72px)", transform: "rotate(-6deg)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(34px,6vw,68px)", transform: "rotate(14deg) translateY(-12px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(32px,5.6vw,62px)", transform: "rotate(-10deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(30px,5.2vw,58px)", transform: "rotate(6deg) translateY(-6px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
         </div>
         <div className="chips right" aria-hidden="true">
-          <svg width="62" height="62" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
-          <svg width="78" height="78" viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-        </div>
-        {/* Navy semicircular dome rising from the banner into the gold
-            field above, like the reference image: the four suits are
-            arranged around the two big 3D dice inside the dome. */}
-        <div className="arch" aria-hidden="true">
-          <span className="suit s-diamond">&#9830;</span>
-          <span className="suit s-spade">&#9824;</span>
-          <span className="suit s-heart">&#9829;</span>
-          <span className="suit s-club">&#9827;</span>
-          <Dice />
+          <svg style={{ width: "clamp(38px,6.6vw,78px)", transform: "rotate(10deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(36px,6.2vw,72px)", transform: "rotate(-8deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(40px,7vw,84px)", transform: "rotate(6deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(32px,5.6vw,62px)", transform: "rotate(-12deg) translateY(-10px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(34px,6vw,68px)", transform: "rotate(9deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
         </div>
         <div className="brand">ENDING WORLD</div>
       </div>
@@ -253,7 +260,7 @@ export function EndingWorldBanner(props: {
           </div>
         </section>
       )}
-    </>
+    </div>
   );
 }
 
