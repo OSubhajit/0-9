@@ -1479,6 +1479,72 @@ export const Actions = {
     },
   }),
 
+  // Daily Result Chart page: public (no login) results for one IST
+  // date. Returns all 25 draw slots (09:00–21:00 IST, every 30 min)
+  // with each game's declared result digit, or null for a slot with no
+  // settled round yet (not yet drawn, or no round stored for that day).
+  // Nothing is invented: a slot with no settled round stays empty.
+  // Dates before the 30-minute engine (2026-11-28) have no matching
+  // rounds and correctly return all-empty slots.
+  getResultsByDate: defineAction({
+    description:
+      "Returns the declared result digit per game for all 25 draw slots of one IST date (09:00–21:00, every 30 minutes). No login needed. Slots with no settled round return null — never invented.",
+    request: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD") }),
+    response: z.object({
+      date: z.string(),
+      slots: z.array(
+        z.object({
+          drawAt: z.number(),
+          sangam: z.number().nullable(),
+          chetak: z.number().nullable(),
+          super: z.number().nullable(),
+        }),
+      ),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const [y, m, d] = args.date.split("-").map(Number);
+      if (!y || !m || !d || m < 1 || m > 12 || d < 1 || d > 31 || y < 2020 || y > 2035) {
+        throw new Error("That date is not valid. Pick a date between 2020 and 2035.");
+      }
+      // Reject impossible calendar dates (e.g. 2026-02-30).
+      const check = new Date(Date.UTC(y, m - 1, d));
+      if (check.getUTCFullYear() !== y || check.getUTCMonth() !== m - 1 || check.getUTCDate() !== d) {
+        throw new Error("That date does not exist on the calendar.");
+      }
+      const now = Date.now();
+      // Settle any past-due slot first (only affects today's slots).
+      await syncRounds(db, now);
+      const dayStartUtc = Date.UTC(y, m - 1, d) - IST_OFFSET_MS;
+      const slotStarts: number[] = [];
+      for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+        slotStarts.push(dayStartUtc + (min - 27) * 60_000);
+      }
+      const rows = await db
+        .select()
+        .from(schema.rounds)
+        .where(
+          and(
+            eq(schema.rounds.status, "settled"),
+            inArray(schema.rounds.startsAt, slotStarts),
+          ),
+        );
+      const byKey = new Map<string, number>();
+      for (const r of rows) {
+        if (r.finalDigit !== null && r.finalDigit !== undefined) {
+          byKey.set(`${r.startsAt}:${r.game}`, r.finalDigit);
+        }
+      }
+      const slots = slotStarts.map((startsAt) => ({
+        drawAt: startsAt + BETTING_MS + BET_LOCK_MS,
+        sangam: byKey.get(`${startsAt}:sangam`) ?? null,
+        chetak: byKey.get(`${startsAt}:chetak`) ?? null,
+        super: byKey.get(`${startsAt}:super`) ?? null,
+      }));
+      return { date: args.date, slots };
+    },
+  }),
+
   // Type-then-Buy: the player types how many slots they want on each
   // digit (the board's typed boxes), then presses BUY for one game.
   // One call buys every typed digit at once: a single deduction from
