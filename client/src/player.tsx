@@ -212,6 +212,12 @@ export function PlayerApp(props: {
     () => localStorage.getItem(VISITED_KEY) === "1",
   );
   const [tab, setTab] = useState<Tab>("dashboard");
+  // My Account is a separate page, not a section on the dashboard:
+  // the footer nav's MY ACCOUNT button opens it for a logged-in
+  // player; a guest is sent to the login/signup popup instead and
+  // lands on My Account after logging in (authReturnToAccount).
+  const [accountOpen, setAccountOpen] = useState(false);
+  const [authReturnToAccount, setAuthReturnToAccount] = useState(false);
   const [resetOpen, setResetOpen] = useState(false);
   // Guest browsing: the login/signup popup is optional — a guest can
   // close it ("Back to game") and browse the board without logging in;
@@ -349,6 +355,7 @@ export function PlayerApp(props: {
       setToken("");
       setLoginUser(null);
       setTab("dashboard");
+      setAccountOpen(false);
       // Do NOT clear/invalidate the cache here. Every user-scoped query
       // is keyed by token (["wallet", token], ["notifications", token],
       // ["pay-code", token], ["session", token], ["state", token]), so
@@ -370,6 +377,12 @@ export function PlayerApp(props: {
     setToken(t);
     setLoginUser(u);
     queryClient.invalidateQueries();
+    // A guest who tapped MY ACCOUNT asked for the account page, not
+    // the board — take them there now that they are logged in.
+    if (authReturnToAccount) {
+      setAuthReturnToAccount(false);
+      setAccountOpen(true);
+    }
   };
 
   // Normalised above: an older backend's single-round payload is
@@ -452,7 +465,9 @@ export function PlayerApp(props: {
   return (
     <div>
       {/* Preview board: banner + info strip + game grid + teal login bar
-          + action strip + QR + footer nav. */}
+          + action strip + QR + footer nav. Hidden while the separate
+          My Account page is open. */}
+      {!accountOpen && (
       <main className="board" aria-label="Ending World player dashboard">
         <EndingWorldBanner
           nextDraw={nextDrawLabel}
@@ -551,19 +566,43 @@ export function PlayerApp(props: {
 
         <FooterNav
           onResultChart={() => setChartOpen(true)}
-          onFreeAccount={() =>
-            user ? setTab("profile") : openAuth("signup")
-          }
-          onUserLogin={() => (user ? setTab("profile") : openAuth("login"))}
+          onMyAccount={() => {
+            if (user) {
+              setTab("dashboard");
+              setAccountOpen(true);
+            } else {
+              setAuthReturnToAccount(true);
+              openAuth("signup");
+            }
+          }}
+          onUserLogin={() => {
+            if (user) {
+              // The profile tab lives on the My Account page now.
+              setTab("profile");
+              setAccountOpen(true);
+            } else {
+              openAuth("login");
+            }
+          }}
           onHowToPlay={() => setHowToOpen(true)}
           onApp={() =>
             setResultFlash("📱 Ending World Android App — coming soon.")
           }
         />
       </main>
+      )}
 
-      {user && (
-        <div className="board" aria-label="Your account">
+      {user && accountOpen && (
+        <div className="board" aria-label="My account">
+          <div style={{ background: "#fff", padding: "10px 16px 0" }}>
+            <button
+              className="btn-dark"
+              type="button"
+              onClick={() => setAccountOpen(false)}
+            >
+              ← Back to game
+            </button>
+          </div>
           <div className="board-head">
             <span>YOUR ACCOUNT — TEST MODE</span>
             <span className="badge dark">TEST MODE</span>
@@ -3080,7 +3119,7 @@ function LoginBar(props: {
 // Preview footer nav — the four orange buttons + the Android app badge.
 function FooterNav(props: {
   onResultChart: () => void;
-  onFreeAccount: () => void;
+  onMyAccount: () => void;
   onUserLogin: () => void;
   onHowToPlay: () => void;
   onApp: () => void;
@@ -3090,8 +3129,8 @@ function FooterNav(props: {
       <button className="btn-nav" type="button" onClick={props.onResultChart}>
         RESULT CHART
       </button>
-      <button className="btn-nav" type="button" onClick={props.onFreeAccount}>
-        FREE ACCOUNT
+      <button className="btn-nav" type="button" onClick={props.onMyAccount}>
+        MY ACCOUNT
       </button>
       <button className="btn-nav" type="button" onClick={props.onUserLogin}>
         USER LOGIN
