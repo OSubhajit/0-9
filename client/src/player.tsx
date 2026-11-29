@@ -228,7 +228,6 @@ export function PlayerApp(props: {
     hasVisited ? "login" : "signup",
   );
   const [authDismissed, setAuthDismissed] = useState(false);
-  const [chartOpen, setChartOpen] = useState(false);
   const [howToOpen, setHowToOpen] = useState(false);
   const [resultBoard, setResultBoard] = useState<{
     drawId: string;
@@ -571,7 +570,7 @@ export function PlayerApp(props: {
         </div>
 
         <FooterNav
-          onResultChart={() => setChartOpen(true)}
+          onResultChart={() => window.open("/result-chart", "_blank", "noopener")}
           onMyAccount={() => {
             if (user) {
               setTab("dashboard");
@@ -822,14 +821,6 @@ export function PlayerApp(props: {
           drawId={resultBoard.drawId}
           results={resultBoard.results}
           onClose={() => setResultBoard(null)}
-        />
-      )}
-
-      {/* Result Chart — last 100 results. */}
-      {chartOpen && (
-        <ResultChartModal
-          results={lastResults.data?.results ?? data?.history ?? []}
-          onClose={() => setChartOpen(false)}
         />
       )}
 
@@ -3234,68 +3225,6 @@ function ResultBoardOverlay(props: {
 
 // Preview Result Chart — today, Draw Time × the three games, latest
 // highlighted. Groups the per-game results by draw slot.
-function ResultChartModal(props: {
-  results: LastResultItem[];
-  onClose: () => void;
-}) {
-  const games: ("sangam" | "chetak" | "super")[] = ["sangam", "chetak", "super"];
-  const bySlot = new Map<number, LastResultItem[]>();
-  for (const r of props.results) {
-    const list = bySlot.get(r.startsAt) ?? [];
-    list.push(r);
-    bySlot.set(r.startsAt, list);
-  }
-  const rows = [...bySlot.entries()].sort((a, b) => b[0] - a[0]);
-  return (
-    <ModalShell label="RESULT CHART — TODAY" onClose={props.onClose} narrow={false}>
-      {rows.length === 0 ? (
-        <p style={{ margin: 0 }}>
-          No draws declared yet today — first draw is <b>9:00 AM</b> (betting
-          opens 8:33 AM). The chart fills in as each of today&apos;s 25 draws
-          declares.
-        </p>
-      ) : (
-        <>
-          <table className="chart-table">
-            <thead>
-              <tr>
-                <th>Draw Time</th>
-                <th>7 SANGAM</th>
-                <th>7 CHETAK</th>
-                <th>7 SUPER</th>
-              </tr>
-            </thead>
-            <tbody>
-              {rows.map(([startsAt, rs], i) => (
-                <tr key={startsAt} className={i === 0 ? "latest" : undefined}>
-                  <td>{dateTimeOf(startsAt + 27 * 60 * 1000)}</td>
-                  {games.map((g) => (
-                    <td key={g}>
-                      {rs.find((r) => r.game === g)?.finalDigit ?? "—"}
-                    </td>
-                  ))}
-                </tr>
-              ))}
-            </tbody>
-          </table>
-          <p style={{ margin: "10px 0 0", fontSize: 13, color: "#64748b" }}>
-            Today&apos;s draws only — 30-minute slots, 9:00 AM to 9:00 PM (25
-            draws). Latest declared draw is highlighted.
-          </p>
-        </>
-      )}
-      <button
-        type="button"
-        onClick={props.onClose}
-        className="btn-modal"
-      >
-        Close
-      </button>
-    </ModalShell>
-  );
-}
-
-
 function HowToPlayModal(props: { onClose: () => void }) {
   return (
     <ModalShell label="HOW TO PLAY" onClose={props.onClose}>

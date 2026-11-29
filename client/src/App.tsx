@@ -24,9 +24,22 @@
 import { useState } from "react";
 import { PlayerApp } from "./player";
 import { AdminApp } from "./admin";
+import { ResultChartPage } from "./resultchart";
 
 export function App() {
   const [adminToken, setAdminToken] = useState("");
+
+  // Standalone Daily Result Chart page: the dashboard's RESULT CHART
+  // button opens /result-chart in a new tab, and the page loads
+  // directly by URL with no login (results are public). Vercel
+  // rewrites /result-chart to index.html so the SPA boots here.
+  const path =
+    typeof window !== "undefined"
+      ? window.location.pathname.replace(/\/$/, "")
+      : "";
+  if (path === "/result-chart") {
+    return <ResultChartPage />;
+  }
 
   return (
     <div>
