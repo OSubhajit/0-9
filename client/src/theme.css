@@ -39,11 +39,16 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    wrapping to two lines at 360px ("ENDING" / "WORLD", colliding with the
    wheel and chips). Now every element scales with the viewport and the
    brand never wraps, so the banner is the same composition everywhere.
-   The banner is tall enough (210–280px) that the roulette wheel and the
+   The banner is tall enough (230–310px) that the roulette wheel and the
    chips sit in a band BELOW the title at every width: the wheel's top
    edge clears the brand's bottom edge with room to spare, so no wheel
-   segment or number can ever show through the letters. */
-.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(210px,32vw,280px);overflow:hidden}
+   segment or number can ever show through the letters. The wheel was
+   enlarged 2026-11-29 (130–180px -> 170–240px, gold rim / gold centre
+   like the user's reference photo) and the banner grew with it
+   (210–280px -> 250–340px) so the title clearance did not shrink. The
+   wheel is raised (translate 45%, not 58%) so its gold centre, not
+   just the pocket arc, shows above the banner's bottom edge. */
+.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(250px,40vw,340px);overflow:hidden}
 /* The arch (card suits + two red dice) used to hang ABOVE the banner:
    top:clamp(-30px,-3vw,-24px) with .banner{overflow:hidden}, so the
    arch's top was sliced off — the suit glyphs were cut in half at the
@@ -56,7 +61,7 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .arch svg{width:clamp(72px,13vw,104px);height:auto}
 .suits{display:flex;gap:clamp(8px,1.6vw,14px);font-size:clamp(20px,3.4vw,28px);line-height:1}.suits .r{color:#f87171}.suits .k{color:#fff}
 .brand{position:absolute;left:0;right:0;top:clamp(54px,9vw,72px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(30px,8.4vw,72px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
-.wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,58%);width:clamp(130px,20vw,180px);height:auto;z-index:1;opacity:.95}
+.wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,45%);width:clamp(170px,26vw,240px);height:auto;z-index:1;opacity:.95}
 .chips{position:absolute;bottom:clamp(4px,1vw,8px);z-index:2;display:flex;align-items:flex-end}.chips.left{left:12px}.chips.right{right:12px}.chips svg{width:clamp(28px,5vw,52px);height:auto;margin-left:clamp(-16px,-1.6vw,-10px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
 /* Tagline used to sit bare on the navy and disappear where the roulette
    wheel crossed it (even on desktop the middle of "7 SANGAM • 7 CHETAK •
