@@ -128,17 +128,20 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .grid{background:#fff;min-width:0}
 .grow,.ghead{display:grid;grid-template-columns:minmax(150px,2fr) .42fr .55fr repeat(10,minmax(34px,.78fr)) 1fr 1fr 1.1fr;align-items:stretch}
 .grow>*,.ghead>div{min-width:0}
-.ghead{background:#111827;color:#fff}.ghead>div{text-align:center;font-weight:700;font-size:15px;padding:8px 2px;border-right:1px solid #374151;display:flex;align-items:center;justify-content:center}.ghead>div:last-child{border-right:none}
+.ghead{background:#dc2626;color:#fff}.ghead>div{text-align:center;font-weight:700;font-size:15px;padding:8px 2px;border-right:1px solid rgba(255,255,255,.45);display:flex;align-items:center;justify-content:center}.ghead>div:last-child{border-right:none}
 .grow{border-top:2px solid #e5e7eb;color:#fff}.grow>div{border-right:1px solid rgba(255,255,255,.35);display:flex;align-items:center;justify-content:center;padding:9px 4px}.grow>div:last-child{border-right:none}
 .c-name{flex-direction:column;text-align:center}.c-name .gname{font-size:clamp(19px,2.6vw,28px);font-weight:900;letter-spacing:.4px;line-height:1.05;text-shadow:0 1px 2px rgba(0,0,0,.35)} .c-name .agent{font-size:clamp(10px,1.3vw,13px);color:#111;font-weight:800;letter-spacing:1.2px;margin-top:3px;background:rgba(255,255,255,.85);padding:2px 8px;border-radius:999px} .c-name .meta{display:none}
-.c-sr,.c-win{font-size:15px;font-weight:800;color:#111;background:rgba(255,255,255,.9)}
+.c-sr,.c-win{font-size:15px;font-weight:800;color:#fff;background:transparent}
 .grow>.digits{display:contents;border:none;padding:0}
 .dcell{display:flex;align-items:center;justify-content:center;padding:9px 4px;border-right:1px solid rgba(255,255,255,.35)}
 .dcell input,.boxinput{width:100%;max-width:68px;height:36px;border:2px solid #6b7280;border-radius:6px;background:#fff;color:#000;text-align:center;font-size:17px;font-weight:700;box-shadow:inset 0 2px 3px rgba(0,0,0,.2);-moz-appearance:textfield;appearance:textfield}
 .dcell input::-webkit-outer-spin-button,.dcell input::-webkit-inner-spin-button{-webkit-appearance:none}
 .dcell input:focus,.boxinput:focus{outline:3px solid #f5c542;outline-offset:0;border-color:#111}
-.c-result{background:#fef3c7;color:#111;flex-direction:column}.c-result .rnum{font-size:clamp(23px,3vw,31px);font-weight:900;line-height:1.1}.c-result .rlab{display:none}
-.r-sangam{background:#0e7490}.r-chetak{background:#15803d}.r-super{background:#7c3aed}
+.c-result{background:#fef3c7;color:#111;flex-direction:column}.c-result .rnum{font-size:clamp(23px,3vw,31px);font-weight:900;line-height:1.1}.c-result .rnum.time{font-size:clamp(15px,1.8vw,20px)}.c-result .rlab{display:none}
+.r-sangam .c-name{background:#0e7490}.r-chetak .c-name{background:#15803d}.r-super .c-name{background:#7c3aed}
+.r-sangam .c-sr,.r-sangam .c-win,.r-sangam .c-qty,.r-sangam .c-amt,.r-sangam .digits{background:#b91c1c}
+.r-chetak .c-sr,.r-chetak .c-win,.r-chetak .c-qty,.r-chetak .c-amt,.r-chetak .digits{background:#65a30d}
+.r-super .c-sr,.r-super .c-win,.r-super .c-qty,.r-super .c-amt,.r-super .digits{background:#1d4ed8}
 /* Login bar */
 .loginbar{background:#0f766e;color:#fff;padding:14px 16px;border-top:3px solid #f5c542}
 .loginbar .row1{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.loginbar .who{font-size:16.5px;font-weight:700}.loginbar .who small{display:block;font-weight:600;font-size:12.5px;color:#ccfbf1;margin-top:2px}
@@ -327,8 +330,10 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 /* Digit boxes are buttons (tap = buy one ₹10 entry via placeBet), not
    the preview's qty inputs: there is no bulk-bet server action. */
 button.dcell {
-  background: transparent;
-  border: none;
+  background: #fff;
+  border: 1px solid #d1d5db;
+  border-radius: 6px;
+  margin: 2px;
   cursor: pointer;
   font-family: inherit;
   flex-direction: column;
@@ -337,11 +342,11 @@ button.dcell {
   min-height: 52px;
 }
 button.dcell:disabled { cursor: not-allowed; opacity: 0.55; }
-button.dcell:hover:not(:disabled) { background: rgba(255, 255, 255, 0.18); }
-.dcell .dnum { display: block; font-size: clamp(18px,2.5vw,26px); font-weight: 900; line-height: 1.05; color: #fff; text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45); }
-.dcell .dcnt, .dcell .damt { display: block; font-size: 10.5px; font-weight: 700; color: rgba(255, 255, 255, 0.92); font-variant-numeric: tabular-nums; }
+button.dcell:hover:not(:disabled) { background: #fef9c3; }
+.dcell .dnum { display: block; font-size: clamp(18px,2.5vw,26px); font-weight: 900; line-height: 1.05; color: #111; }
+.dcell .dcnt, .dcell .damt { display: block; font-size: 10.5px; font-weight: 700; color: #475569; font-variant-numeric: tabular-nums; }
 .dcell .dmy { position: absolute; top: 2px; right: 2px; background: #f5c542; color: #422006; font-size: 10px; font-weight: 900; padding: 1px 4px; border-radius: 3px; }
-.dcell .dlead { display: block; font-size: 9px; font-weight: 900; letter-spacing: 0.04em; color: #fef08a; }
+.dcell .dlead { display: block; font-size: 9px; font-weight: 900; letter-spacing: 0.04em; color: #b45309; }
 /* The button already shows its digit, so the preview's mobile
    ::before digit label would duplicate it. */
 @media (max-width: 860px) {

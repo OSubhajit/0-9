@@ -39,7 +39,8 @@ function readCachedState(): { data: State; at: number } | null {
 // which popup (signup vs login) is shown first — it is NOT a login: every
 // visit still requires the login/signup popup after the Terms popup.
 const VISITED_KEY = "ng-unified-visited";
-const BET = 10;
+const BET = 11;
+const WIN_FLAT = 100;
 const GAME_NAMES: Record<string, string> = {
   sangam: "7 SANGAM",
   chetak: "7 CHETAK",
@@ -95,6 +96,32 @@ function normalizePlayerState(raw: unknown): State | undefined {
 
 function inr(n: number): string {
   return `₹${n.toLocaleString("en-IN")}`;
+}
+
+// The amount a player types for a bet must buy whole ₹11 slots: ₹11 =
+// 1 slot, ₹110 = 10 slots. Anything else is rejected with a plain
+// message, in the board and in the pay panel alike.
+function parseBetAmount(text: string): { slots: number; error: string | null } {
+  const digits = text.replace(/[^0-9]/g, "");
+  const n = Number(digits);
+  if (!digits || n <= 0)
+    return { slots: 0, error: "Enter a bet amount — ₹11 buys 1 slot." };
+  if (n % BET !== 0)
+    return {
+      slots: 0,
+      error: `Amount must be a multiple of ₹${BET} (₹11, ₹22, ₹33 …). ₹${n} buys no whole slot.`,
+    };
+  const slots = n / BET;
+  if (slots > 100)
+    return { slots: 0, error: "Maximum ₹1,100 per tap (100 slots)." };
+  return { slots, error: null };
+}
+
+// Draw time for the header / result column, e.g. "11:00 AM".
+function drawTimeLabel(ms: number | null | undefined): string {
+  if (!ms) return "—";
+  const p = istParts(ms);
+  return fmt12(p.h, p.mi);
 }
 
 function timeOf(ms: number): string {
@@ -187,6 +214,11 @@ export function PlayerApp(props: {
   const [termsDismissed, setTermsDismissed] = useState(false);
   // Flash line under the pay panel (last result / app note).
   const [resultFlash, setResultFlash] = useState("");
+  // Bet amount in ₹, typed by the player (board Qty/Amt boxes and the
+  // pay panel edit the same value): one amount for the whole board,
+  // must be a multiple of ₹11 — one tap on a digit buys that many
+  // ₹11 slots. Default ₹11 = 1 slot.
+  const [betAmount, setBetAmount] = useState("11");
   // The player session survives a reload: the server issues 30-day
   // sessions, and the token is stored in localStorage on login and
   // restored here on load, then revalidated by the getSession query
@@ -466,6 +498,8 @@ export function PlayerApp(props: {
           token={token}
           loggedIn={!!user}
           balance={data?.myBalance ?? null}
+          betAmount={betAmount}
+          onBetAmountChange={setBetAmount}
           onNeedLogin={() => openAuth(hasVisited ? "login" : "signup")}
           onReplayResult={replayResult}
         />
@@ -480,7 +514,12 @@ export function PlayerApp(props: {
           onLogout={() => logout.mutate()}
         />
 
-        <PayPanel token={token} onNeedLogin={() => openAuth("login")} />
+        <PayPanel
+          token={token}
+          betAmount={betAmount}
+          onBetAmountChange={setBetAmount}
+          onNeedLogin={() => openAuth("login")}
+        />
 
         <div className="actionstrip">
           <button className="btn-go" type="button" onClick={replayResult}>
@@ -849,7 +888,7 @@ function TermsModal(props: { onAccept: () => void; onBack: () => void }) {
             <br />
             • Draws every 30 minutes, 9:00 AM – 9:00 PM. Betting for the first 9:00 AM draw opens 8:33 AM.
             <br />
-            • Ticket ₹10 per entry. Least-selected digit wins 2×, credited to Winning Amount.
+            • Ticket ₹11 per entry. Least-selected digit wins ₹100 flat per entry, credited to Winning Amount.
             <br />
             • Deposit Amount is playable but non-withdrawable; only Winning Amount can be claimed (above ₹150, max 5 claims / 12 hrs).
             <br />
@@ -1801,7 +1840,7 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
     ["NET (RECENT ROUNDS)", `${returnedRecent - stakedRecent >= 0 ? "+" : "−"}${inr(Math.abs(returnedRecent - stakedRecent))}`],
     ["TOTAL DEPOSITED (TEST)", inr(deposited)],
     ["TOTAL WAGERED", inr(wagered)],
-    ["TOTAL WON (2× CREDITS)", inr(won)],
+    ["TOTAL WON (₹100 WINS)", inr(won)],
     ["TOTAL CLAIMED FROM WINNINGS (TEST)", inr(withdrawn)],
   ];
 
@@ -1851,7 +1890,7 @@ function AboutPanel(props: {
           from 0 to 9 in any game. When the draw closes, the digit with
           the fewest entries wins in each game — so the winning move is to
           pick the digit everyone else is ignoring. Every entry on the
-          winning digit is paid back at 2× into the player's Winning Amount.
+          winning digit is paid back at ₹100 flat per winning entry into the player's Winning Amount.
         </p>
         <p className="mt-2 text-sm text-[var(--dim)]">
           This build is a test-mode demo: all money is simulated, top-ups and
@@ -1868,11 +1907,12 @@ function AboutPanel(props: {
         <ol className="mt-1 list-decimal space-y-1 pl-5">
           <li>Deposit test money from Wallet — ₹50 to ₹50,000 per deposit, into your Deposit Amount.</li>
           <li>
-            On the Dashboard, tap a digit to buy one entry for {inr(BET)}.
-            Tap again for another entry, and play as many digits as you like.
+            On the Dashboard, set your bet amount (multiples of ₹11), then
+            tap a digit to buy that many ₹11 entries. Tap again for more,
+            and play as many digits as you like.
           </li>
           <li>Draws happen every 30 minutes, 09:00 AM – 09:00 PM IST. Betting locks 2 minutes before each draw, and the result shows for 3 minutes after the draw.</li>
-          <li>If your digit wins, 2× per entry lands in your Winning Amount instantly.</li>
+          <li>If your digit wins, ₹100 per winning entry lands in your Winning Amount instantly.</li>
           <li>Claim your Winning Amount to your UPI ID from Wallet — claims open above ₹150, up to your claim limit in 12 hours (5 by default — the exact limit for your account is shown in Wallet).</li>
         </ol>
       </section>
@@ -1886,7 +1926,7 @@ function AboutPanel(props: {
           <li>Each draw: 25 minutes of betting, 2 minutes locked, then the result shows for 3 minutes. Draws run 09:00 AM – 09:00 PM IST only.</li>
           <li>One entry costs {inr(BET)}. Stakes are taken from your Deposit Amount first, then from your Winning Amount. You can buy entries on as many digits as you like, more than once.</li>
           <li>The digit with the fewest entries wins. Digits with no entries can't win. Ties: lowest total staked, then smallest digit.</li>
-          <li>Every entry on the winning digit gets 2× back into your Winning Amount, instantly.</li>
+          <li>Every entry on the winning digit gets ₹100 back into your Winning Amount, instantly.</li>
           <li>Your money is split in two: Deposit Amount (from deposits — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
           <li>Claims: your Winning Amount must be more than ₹150, and you can claim at most 5 times in any 12 hours.</li>
           <li>A simulated crowd also plays each draw, so the counts are a real contest even when you play alone.</li>
@@ -2133,21 +2173,30 @@ function DigitGrid(props: {
   myEntries: { digit: number; entries: number; stake: number }[];
   bettingOpen: boolean;
   balance: number | null;
+  // Slots bought by one tap on a digit (from the amount the player
+  // typed: ₹11 per slot). amountError blocks the tap with the message.
+  slots: number;
+  amountError: string | null;
   onNeedLogin: () => void;
   onStatus: (msg: string, isError: boolean) => void;
 }) {
   const queryClient = useQueryClient();
   const bet = useMutation({
     mutationFn: async (digit: number) =>
-      await api.placeBet({ token: props.token, game: props.game, digit }),
+      await api.placeBet({
+        token: props.token,
+        game: props.game,
+        digit,
+        slots: props.slots,
+      }),
     onSuccess: (res, digit) => {
       props.onStatus(
-        `Entry bought on digit ${digit} in ${props.gameName} for ${inr(BET)}.`,
+        `Bought ${res.slots} ${res.slots === 1 ? "entry" : "entries"} on digit ${digit} in ${props.gameName} for ${inr(res.totalStake)}.`,
         false,
       );
       // The stake comes off the Deposit Amount at once — write the
       // server-returned balances into the cache immediately so the
-      // Deposit card drops by ₹10 the moment the entry is bought.
+      // Deposit card drops by ₹11 per slot the moment the entries are bought.
       applyBalances(queryClient, props.token, res);
       queryClient.invalidateQueries({ queryKey: ["state"] });
       queryClient.invalidateQueries({ queryKey: ["wallet"] });
@@ -2178,6 +2227,10 @@ function DigitGrid(props: {
             onClick={() => {
               if (!props.loggedIn) {
                 props.onNeedLogin();
+                return;
+              }
+              if (props.amountError) {
+                props.onStatus(props.amountError, true);
                 return;
               }
               bet.mutate(digit);
@@ -2277,7 +2330,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   const kindLabel: Record<string, string> = {
     topup: "Deposit (test)",
     bet: "Entry",
-    win: "Winnings 2× → Winning Amount",
+    win: "Win ₹100 per entry → Winning Amount",
     withdraw: "Claim — winnings (test)",
     admin_adjust: "Admin balance adjustment",
     qr_send: "QR test send",
@@ -2911,7 +2964,7 @@ function ProfilePanel(props: {
 /* one board — banner (above) > 4 pills > 3-row digit grid > teal     */
 /* login bar > footer nav — with the live 30-min / OTP / wallet / QR  */
 /* engine behind it. Demo-only behaviour (15-min draws, 2-digit      */
-/* results, Win 100, fake login) is deliberately NOT copied.          */
+/* results, fake login) is deliberately NOT copied — Win 100 is now the real payout.          */
 /* ------------------------------------------------------------------ */
 
 const GAME_SR: Record<string, string> = {
@@ -2931,9 +2984,14 @@ function BettingBoard(props: {
   token: string;
   loggedIn: boolean;
   balance: number | null;
+  betAmount: string;
+  onBetAmountChange: (v: string) => void;
   onNeedLogin: () => void;
   onReplayResult: () => void;
 }) {
+  // The amount the player typed (₹, multiples of 11) → slots per tap.
+  const bet = parseBetAmount(props.betAmount);
+  const drawTime = drawTimeLabel(props.data?.drawAt);
   // Per-game bet status lines, shown under that game's row.
   const [status, setStatus] = useState<
     Record<string, { msg: string; err: boolean }>
@@ -2962,11 +3020,9 @@ function BettingBoard(props: {
         ))}
         <div>Qty.</div>
         <div>Amt.</div>
-        <div>Result</div>
+        <div>{drawTime}</div>
       </div>
       {games.map((g) => {
-        const myQty = g.myEntries.reduce((a, m) => a + m.entries, 0);
-        const myAmt = g.myEntries.reduce((a, m) => a + m.stake, 0);
         const st = status[g.game];
         return (
           <Fragment key={g.game}>
@@ -2978,11 +3034,11 @@ function BettingBoard(props: {
                 <span className="gname">{g.name}</span>
                 <span className="agent">{g.sub}</span>
                 <span className="meta">
-                  Sr. {GAME_SR[g.game] ?? "—"} · Win 2×
+                  Sr. {GAME_SR[g.game] ?? "—"} · Win 100
                 </span>
               </div>
               <div className="c-sr">{GAME_SR[g.game] ?? "—"}</div>
-              <div className="c-win">2×</div>
+              <div className="c-win">100</div>
               <div className="digits">
                 <DigitGrid
                   token={props.token}
@@ -2994,6 +3050,8 @@ function BettingBoard(props: {
                   myEntries={g.myEntries}
                   bettingOpen={live && props.phase === "betting"}
                   balance={props.balance}
+                  slots={bet.slots}
+                  amountError={bet.error}
                   onNeedLogin={props.onNeedLogin}
                   onStatus={(msg, err) =>
                     setStatus((prev) => ({ ...prev, [g.game]: { msg, err } }))
@@ -3003,17 +3061,32 @@ function BettingBoard(props: {
               <div className="c-qty">
                 <input
                   className="boxinput"
-                  readOnly
-                  value={myQty}
-                  aria-label={`${g.name} total quantity`}
+                  value={bet.slots > 0 ? String(bet.slots) : ""}
+                  onChange={(e) => {
+                    const v = e.target.value.replace(/[^0-9]/g, "");
+                    const n = Number(v);
+                    if (!v) {
+                      props.onBetAmountChange("");
+                      return;
+                    }
+                    if (n >= 1 && n <= 100)
+                      props.onBetAmountChange(String(n * BET));
+                  }}
+                  inputMode="numeric"
+                  aria-label={`${g.name} slots to buy per tap`}
                 />
               </div>
               <div className="c-amt">
                 <input
                   className="boxinput"
-                  readOnly
-                  value={myAmt}
-                  aria-label={`${g.name} total amount`}
+                  value={props.betAmount}
+                  onChange={(e) =>
+                    props.onBetAmountChange(
+                      e.target.value.replace(/[^0-9]/g, ""),
+                    )
+                  }
+                  inputMode="numeric"
+                  aria-label={`${g.name} bet amount in rupees`}
                 />
               </div>
               <button
@@ -3022,9 +3095,11 @@ function BettingBoard(props: {
                 onClick={props.onReplayResult}
                 aria-label={`Last result for ${g.name} — replay result board`}
               >
-                <span className="rlab">LAST RESULT</span>
-                <span className="rnum">
-                  {g.lastResult ? g.lastResult.finalDigit : "—"}
+                <span className="rlab">
+                  {g.lastResult ? "LAST RESULT" : "DRAW TIME"}
+                </span>
+                <span className={`rnum${g.lastResult ? "" : " time"}`}>
+                  {g.lastResult ? g.lastResult.finalDigit : drawTime}
                 </span>
               </button>
             </div>
@@ -3041,11 +3116,18 @@ function BettingBoard(props: {
       })}
       {!live && <p className="grow-msg">Connecting to live draws…</p>}
       <p className="grow-msg">
-        Tap a digit to buy one entry for {inr(BET)}. Tap again for another
-        entry on the same digit. Stakes come from your Deposit Amount first,
-        then your Winning Amount.{" "}
+        Set the amount first — Qty is slots, Amt is ₹ in multiples of ₹11
+        (₹11 = 1 slot, ₹110 = 10 slots) — then tap a digit to buy{" "}
+        {bet.slots > 0
+          ? `${bet.slots} ${bet.slots === 1 ? "slot" : "slots"} for ${inr(bet.slots * BET)}`
+          : "that many slots"}{" "}
+        per tap. Stakes come from your Deposit Amount first, then your
+        Winning Amount.{" "}
+        {bet.error ? (
+          <b style={{ color: "#b91c1c" }}>{bet.error}</b>
+        ) : null}{" "}
         {props.phase === "betting"
-          ? "Betting open — least-picked digit wins 2×."
+          ? "Betting open — least-picked digit wins ₹100 per entry."
           : props.phase === "locked"
             ? "Betting locked — draw in a moment."
             : props.phase === "result"
@@ -3140,7 +3222,7 @@ function LoginBar(props: {
       )}
       <div className="totalsrow">
         <span className="note">
-          Ticket ₹10 • Win 2× per winning entry • Least-selected digit wins
+          Ticket ₹11 • Win ₹100 per winning entry • Least-selected digit wins
           • Betting closes <b style={{ color: "#fef08a" }}>2 mins before</b>{" "}
           draw.
         </span>
@@ -3207,8 +3289,14 @@ function FooterNav(props: {
 
 // Preview pay panel — top up the Deposit Amount (test mode only,
 // simulated money). Guests see the panel with a login prompt.
-function PayPanel(props: { token: string; onNeedLogin: () => void }) {
+function PayPanel(props: {
+  token: string;
+  betAmount: string;
+  onBetAmountChange: (v: string) => void;
+  onNeedLogin: () => void;
+}) {
   const { token } = props;
+  const bet = parseBetAmount(props.betAmount);
   const queryClient = useQueryClient();
   const [amount, setAmount] = useState("100");
   const [error, setError] = useState("");
@@ -3287,6 +3375,42 @@ function PayPanel(props: { token: string; onNeedLogin: () => void }) {
         >
           PAY NOW
         </button>
+      </div>
+      <div className="prow" style={{ marginTop: 12 }}>
+        <span>
+          Bet amount per digit tap — enter how much you want to bet
+          <span
+            style={{
+              color: "#64748b",
+              fontSize: 13,
+              display: "block",
+              fontWeight: 600,
+            }}
+          >
+            ₹11 per slot · must be a multiple of ₹11 (₹11, ₹22, ₹33 …).
+            Tapping a digit on the board buys that many slots.{" "}
+            {bet.slots > 0
+              ? `= ${bet.slots} ${bet.slots === 1 ? "slot" : "slots"} per tap.`
+              : ""}
+          </span>
+          {bet.error ? (
+            <span style={{ color: "#b91c1c", fontSize: 13 }}>
+              {bet.error}
+            </span>
+          ) : null}
+        </span>
+        <span>
+          <label htmlFor="bet-amount">Amount ₹ </label>
+          <input
+            id="bet-amount"
+            value={props.betAmount}
+            onChange={(e) =>
+              props.onBetAmountChange(e.target.value.replace(/[^0-9]/g, ""))
+            }
+            inputMode="numeric"
+            style={{ width: 90, textAlign: "center" }}
+          />
+        </span>
       </div>
       <div
         className="paymsg"
@@ -3459,15 +3583,16 @@ function HowToPlayModal(props: { onClose: () => void }) {
       <ul>
         <li>Browse free as guest — login only to play &amp; pay.</li>
         <li>
-          Tap a digit <b>0–9</b> to buy one entry. Each ticket is ₹10.
+          Tap a digit <b>0–9</b> to buy entries. Each slot is ₹11 — enter
+          any amount in multiples of ₹11.
         </li>
         <li>
           Press <b>PAY NOW</b> in the pay panel to top up your Deposit
           Amount (test mode, simulated money).
         </li>
         <li>
-          The <b>least-selected digit</b> wins; win is <b>2× per winning
-          entry</b>, credited to Winning Amount.
+          The <b>least-selected digit</b> wins; win is <b>₹100 flat per
+          winning entry</b>, credited to Winning Amount.
         </li>
         <li>
           Watch <b>Time To Draw</b> — at zero, the Result Board opens and
