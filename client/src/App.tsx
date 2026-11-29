@@ -39,6 +39,23 @@ const AdminApp = lazy(() =>
 export function App() {
   const [adminToken, setAdminToken] = useState("");
 
+  // The admin console is checked first: an admin unlock issued from
+  // any tab (dashboard, /my-account) must reach the console, not be
+  // swallowed by a route's early return below.
+  if (adminToken) {
+    return (
+      <div>
+        <Suspense
+          fallback={
+            <div style={{ padding: 40, textAlign: "center" }}>Loading…</div>
+          }
+        >
+          <AdminApp token={adminToken} onExit={() => setAdminToken("")} />
+        </Suspense>
+      </div>
+    );
+  }
+
   // Standalone Daily Result Chart page: the dashboard's RESULT CHART
   // button opens /result-chart in a new tab, and the page loads
   // directly by URL with no login (results are public). Vercel
@@ -51,19 +68,17 @@ export function App() {
     return <ResultChartPage />;
   }
 
+  // Standalone My Account page: the dashboard's MY ACCOUNT button
+  // opens /my-account in a new tab, and the page loads directly by
+  // URL. Logged in, it shows the account; a guest gets the login
+  // window there. Vercel rewrites /my-account to index.html too.
+  if (path === "/my-account") {
+    return <PlayerApp onAdminUnlocked={(t) => setAdminToken(t)} startOnAccount />;
+  }
+
   return (
     <div>
-      {adminToken ? (
-        <Suspense
-          fallback={
-            <div style={{ padding: 40, textAlign: "center" }}>Loading…</div>
-          }
-        >
-          <AdminApp token={adminToken} onExit={() => setAdminToken("")} />
-        </Suspense>
-      ) : (
-        <PlayerApp onAdminUnlocked={(t) => setAdminToken(t)} />
-      )}
+      <PlayerApp onAdminUnlocked={(t) => setAdminToken(t)} />
     </div>
   );
 }
