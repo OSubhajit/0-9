@@ -226,7 +226,7 @@ function randomCode(): string {
 }
 
 function randomRef(prefix: string): string {
-  return `${prefix}_test_${Date.now().toString(36).toUpperCase()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
+  return `${prefix}_${Date.now().toString(36).toUpperCase()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
 }
 
 function randomToken(prefix: string): string {
@@ -649,7 +649,7 @@ async function settleWithdrawals(db: Db, now: number) {
           w.userId,
           "withdraw_paid",
           `Withdrawal paid: ₹${w.amount}`,
-          `Your claim of ₹${w.amount} from your Winning Amount to ${w.upiId} is Paid. (Simulated test payout — no real money moved.)`,
+          `Your claim of ₹${w.amount} from your Winning Amount to ${w.upiId} is Paid.`,
           now,
         ),
       );
@@ -841,7 +841,7 @@ async function issuePlayerSession(
       userId: user.id,
       kind: "account",
       title: "Welcome to Number Game 0–9",
-      body: "Your test account was created. Deposit test money from the Wallet section (₹50–₹50,000 per deposit) and play your first round. Deposits go to your Deposit Amount — playable, but never claimable. Winnings land in your Winning Amount, the only money you can claim.",
+      body: "Your account was created. Add money to your Deposit Amount by QR transfer (₹50–₹50,000 per transfer) and play your first round. Deposits go to your Deposit Amount — playable, but never claimable. Winnings land in your Winning Amount, the only money you can claim.",
       createdAt: now,
     });
   } else {
@@ -1050,7 +1050,7 @@ export const Actions = {
         .limit(1);
       const otp = codes[0];
       if (!otp || otp.code !== args.code) {
-        throw new Error("Wrong OTP. Check the test code shown on screen and try again.");
+        throw new Error("Wrong OTP. Check the code shown on screen and try again.");
       }
       if (otp.expiresAt < now) {
         throw new Error("That OTP has expired. Request a new one.");
@@ -1210,7 +1210,7 @@ export const Actions = {
       const otp = codes[0];
       if (!otp || otp.code !== args.code) {
         throw new Error(
-          "Wrong OTP. Check the test code shown on screen and try again.",
+          "Wrong OTP. Check the code shown on screen and try again.",
         );
       }
       if (otp.expiresAt < now) {
@@ -1538,7 +1538,7 @@ export const Actions = {
       const total = user.depositBalance + user.winningBalance;
       if (total < totalStake) {
         throw new Error(
-          `Not enough balance for ${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (₹${totalStake}). Your balance is ₹${total} — deposit test money in Wallet to keep playing. Nothing was deducted.`,
+          `Not enough balance for ${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (₹${totalStake}). Your balance is ₹${total} — deposit money in Wallet to keep playing. Nothing was deducted.`,
         );
       }
       // Deposit Amount first; Winning Amount only covers the shortfall.
@@ -1712,7 +1712,7 @@ export const Actions = {
           depositAfter: user.depositBalance,
           winningAfter: newWinning,
           ref,
-          note: `Claim from Winning Amount to ${args.upiId} (simulated test payout)`,
+          note: `Claim from Winning Amount to ${args.upiId}`,
           createdAt: now,
         }),
         notifyStmt(
@@ -1993,8 +1993,8 @@ export const Actions = {
     description:
       "Admin branch of the post-OTP choice for the admin mobile number: takes the one-time grant issued by verifyOtp plus the admin password, checks the password on the server only, and — when correct — consumes the grant and issues an admin session token. A wrong password is rejected with a generic message and issues nothing.",
     request: z.object({
-      grant: z.string().min(1, "Admin entry expired. Log in again."),
-      password: z.string().min(1, "Enter the admin password").max(64),
+      grant: z.string().min(1, "Entry expired. Log in again."),
+      password: z.string().min(1, "Enter the password").max(64),
     }),
     response: z.object({ ok: z.literal(true), token: z.string() }),
     async handler(ctx, args): Promise<{ ok: true; token: string }> {
@@ -3068,8 +3068,8 @@ export const Actions = {
             ref,
             note:
               args.mode === "add"
-                ? `Admin added ₹${args.amount} to your Deposit Amount (was ₹${previousDeposit}, now ₹${newDeposit}).${args.note ? ` Note: ${args.note}` : ""} (Test mode — simulated test money, no real payment.)`
-                : `Admin set your Deposit Amount to ₹${newDeposit} (was ₹${previousDeposit}).${args.note ? ` Note: ${args.note}` : ""} (Test mode — simulated test money, no real payment.)`,
+                ? `₹${args.amount} was added to your Deposit Amount (was ₹${previousDeposit}, now ₹${newDeposit}).${args.note ? ` Note: ${args.note}` : ""}`
+                : `Your Deposit Amount was set to ₹${newDeposit} (was ₹${previousDeposit}).${args.note ? ` Note: ${args.note}` : ""}`,
             createdAt: now,
           }),
           db.insert(schema.balanceAdjustments).values({
@@ -3087,11 +3087,11 @@ export const Actions = {
             user.id,
             "account",
             args.mode === "add"
-              ? `Admin added ₹${args.amount} to your Deposit Amount`
-              : `Admin set your Deposit Amount to ₹${newDeposit}`,
+              ? `₹${args.amount} added to your Deposit Amount`
+              : `Your Deposit Amount set to ₹${newDeposit}`,
             args.mode === "add"
-              ? `Your Deposit Amount went from ₹${previousDeposit} to ₹${newDeposit}. (Test mode — simulated test money.)`
-              : `Your Deposit Amount is now ₹${newDeposit} (was ₹${previousDeposit}). (Test mode — simulated test money.)`,
+              ? `Your Deposit Amount went from ₹${previousDeposit} to ₹${newDeposit}.`
+              : `Your Deposit Amount is now ₹${newDeposit} (was ₹${previousDeposit}).`,
             now,
           ),
         );
@@ -3193,11 +3193,11 @@ export const Actions = {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
       const sender = await userForToken(db, args.token);
-      if (!sender) throw new Error("Log in first to send test money.");
+      if (!sender) throw new Error("Log in first to send money.");
       const identifier = parsePayString(args.payString);
       if (!identifier) {
         throw new Error(
-          "That QR code is not an Ending World test pay code. Scan a player's Ending World QR code, or type their test pay string (endingworld:test:…).",
+          "That QR code is not an Ending World pay code. Scan a player's Ending World QR code, or type their pay string.",
         );
       }
       const recipient = await userForPayIdentifier(db, identifier);
@@ -3207,7 +3207,7 @@ export const Actions = {
         );
       }
       if (recipient.id === sender.id) {
-        throw new Error("You cannot send test money to yourself.");
+        throw new Error("You cannot send money to yourself.");
       }
       if (sender.depositBalance < args.amount) {
         throw new Error(
@@ -3236,7 +3236,7 @@ export const Actions = {
           depositAfter: senderDeposit,
           winningAfter: sender.winningBalance,
           ref,
-          note: `QR test send of ₹${args.amount} to ${recipient.name || recipient.phone} (simulated — no real money moved)`,
+          note: `QR send of ₹${args.amount} to ${recipient.name || recipient.phone}`,
           createdAt: now,
         }),
         db.insert(schema.walletTxns).values({
@@ -3247,7 +3247,7 @@ export const Actions = {
           depositAfter: recipientDeposit,
           winningAfter: recipient.winningBalance,
           ref,
-          note: `QR test receive of ₹${args.amount} from ${sender.name || sender.phone} (simulated — no real money moved)`,
+          note: `QR receive of ₹${args.amount} from ${sender.name || sender.phone}`,
           createdAt: now,
         }),
         db.insert(schema.qrTransfers).values({
@@ -3262,16 +3262,16 @@ export const Actions = {
           db,
           recipient.id,
           "topup",
-          `Test money received: ₹${args.amount}`,
-          `${sender.name || sender.phone} sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${recipientDeposit}. (Simulated test money — no real payment.)`,
+          `Money received: ₹${args.amount}`,
+          `${sender.name || sender.phone} sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${recipientDeposit}.`,
           now,
         ),
         notifyStmt(
           db,
           sender.id,
           "account",
-          `QR test send: ₹${args.amount}`,
-          `You sent ₹${args.amount} by QR to ${recipient.name || recipient.phone}. Your Deposit Amount is now ₹${senderDeposit}. (Simulated test money — no real payment.)`,
+          `QR send: ₹${args.amount}`,
+          `You sent ₹${args.amount} by QR to ${recipient.name || recipient.phone}. Your Deposit Amount is now ₹${senderDeposit}.`,
           now,
         ),
       ];
@@ -3317,7 +3317,7 @@ export const Actions = {
       const identifier = parsePayString(args.payString);
       if (!identifier) {
         throw new Error(
-          "That QR code is not an Ending World test pay code. Scan a player's Ending World QR code, or type their test pay string (endingworld:test:…).",
+          "That QR code is not an Ending World pay code. Scan a player's Ending World QR code, or type their pay string.",
         );
       }
       const recipient = await userForPayIdentifier(db, identifier);
@@ -3342,7 +3342,7 @@ export const Actions = {
           depositAfter: newDeposit,
           winningAfter: recipient.winningBalance,
           ref,
-          note: `Admin QR test send of ₹${args.amount} to your Deposit Amount (was ₹${recipient.depositBalance}, now ₹${newDeposit}). (Test mode — simulated test money, no real payment.)`,
+          note: `QR send of ₹${args.amount} to your Deposit Amount (was ₹${recipient.depositBalance}, now ₹${newDeposit}).`,
           createdAt: now,
         }),
         db.insert(schema.balanceAdjustments).values({
@@ -3367,8 +3367,8 @@ export const Actions = {
           db,
           recipient.id,
           "topup",
-          `Test money received: ₹${args.amount}`,
-          `The admin sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${newDeposit}. (Simulated test money — no real payment.)`,
+          `Money received: ₹${args.amount}`,
+          `You received ₹${args.amount} by QR. Your Deposit Amount is now ₹${newDeposit}.`,
           now,
         ),
       ];
