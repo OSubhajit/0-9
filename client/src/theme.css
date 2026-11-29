@@ -16,7 +16,7 @@
    switching to a different mobile layout. No breakpoint below ever
    redesigns a section; the only narrow-width reflow left is the Result
    Board going 2-across — the game board itself keeps the preview's
-   full 15-column table at every width. overflow-x:clip is a
+   full 17-column table at every width. overflow-x:clip is a
    belt-and-braces guard — every section is also fixed at its root
    cause. */
 html,body{overflow-x:hidden;overflow-x:clip}
@@ -145,15 +145,15 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    the row out (the same grid-blowout class that broke the admin console
    on mobile). */
 /* Grid — the board IS the chat preview's table now (fix/board-match-preview):
-   same column proportions as the preview (Name 19% / Sr 4.5% / Win 5.5% /
-   digits 4.6% each / Qty 7% / Amt 7% / result 11%), same 2px gold grid
+   same column proportions as the preview (Name 16.5% / Sr 4.5% / Win 5% /
+   digits 4.4% each / Qty 6.5% / Amt 6.5% / BUY 8.5% / result 8.5%), same 2px gold grid
    lines (#f39c12) between every cell, same row colours across the whole
-   row. The full 15-column table shows at EVERY width, like the preview
+   row. The full 17-column table shows at EVERY width, like the preview
    (the old ≤860px card reflow is gone — it hid the header and stacked
    the rows, which is exactly what "not like the preview" meant). */
 .grid{background:#fff;min-width:0}
 .board-table{border:2px solid #f39c12;background:#fff}
-.grow,.ghead{display:grid;grid-template-columns:19% 4.5% 5.5% repeat(10,4.6%) 7% 7% 11%;align-items:stretch}
+.grow,.ghead{display:grid;grid-template-columns:16.5% 4.5% 5% repeat(10,4.4%) 6.5% 6.5% 8.5% 8.5%;align-items:stretch}
 .grow>*,.ghead>div{min-width:0}
 .ghead{background:#ec1c24;color:#fff}.ghead>div{text-align:center;font-weight:700;font-size:clamp(9px,1.6vw,17px);padding:clamp(4px,.8vw,9px) 1px;border-right:2px solid #f39c12;display:flex;align-items:center;justify-content:center}.ghead>div:last-child{border-right:none;font-size:clamp(8px,1.5vw,16px)}
 .grow{border-top:2px solid #f39c12;color:#fff}.grow>div{border-right:2px solid #f39c12;display:flex;align-items:center;justify-content:center;padding:9px 4px}.grow>div:last-child{border-right:none}
@@ -179,26 +179,33 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    existing read-only checks keep passing. */
 .c-qty .boxinput,.c-amt .boxinput{width:84%;color:#333;font-size:clamp(10px,1.8vw,18px)}
 .c-qty .boxinput:focus,.c-amt .boxinput:focus{outline:none;border-color:#4a4a4a}
-/* Result column: preview's pale yellow, dark 800 type. It holds the
-   result number (a button that replays the Result Board) AND the row's
-   BUY button underneath — the table stays a pure table, no extra strip
-   under the row, and the row stays ~the preview's height. */
+/* Result column: preview's pale yellow, dark 800 type. It holds only
+   the result number (a button that replays the Result Board) — the row's
+   BUY button lives in its own .c-buy column beside Amt., so the result
+   column shows nothing but the result digit / draw time. */
 .c-result{background:#fff59d;color:#111;flex-direction:column;justify-content:center;gap:3px;padding:4px 2px}
 .c-result .rnum{font-size:clamp(13px,2.6vw,30px);font-weight:800;line-height:1.1;color:#111}.c-result .rnum.time{font-size:clamp(11px,1.8vw,20px)}.c-result .rlab{display:none}
 .rnum-btn{background:transparent;border:none;cursor:pointer;font:inherit;color:inherit;padding:0}
 .rnum-btn:hover{filter:brightness(.97)}
-.c-result .buybtn{background:#fff;color:#111;border:1.5px solid #4a4a4a;border-radius:6px;font-weight:900;font-size:clamp(9px,1.4vw,12px);line-height:1.2;padding:2px 8px;cursor:pointer}
-.c-result .buybtn:hover:not(:disabled){background:#fef9c3}
-.c-result .buybtn:disabled{opacity:.5;cursor:not-allowed;filter:none}
+/* BUY column: its own column beside Amt., in the row's colour. The
+   button fills the cell (width:100%) so it fits the narrow column at
+   every width, including 390px. The padding override needs .grow>
+   specificity — plain .c-buy loses to .grow>div. The 8px font floor
+   (was 9px) keeps the BUY label inside the button at the narrowest
+   widths instead of clipping its last letter. */
+.grow>.c-buy{padding:4px 2px}
+.c-buy .buybtn{width:100%;background:#fff;color:#111;border:1.5px solid #4a4a4a;border-radius:6px;font-weight:900;font-size:clamp(8px,1.4vw,12px);line-height:1.2;padding:2px 1px;cursor:pointer}
+.c-buy .buybtn:hover:not(:disabled){background:#fef9c3}
+.c-buy .buybtn:disabled{opacity:.5;cursor:not-allowed;filter:none}
 /* Whole-row colours, exactly like the preview: crimson / lime / blue
    across the entire row, name cell included (no more teal/green/purple
    name cells, no white pill on the sub-name). */
 .r-sangam{background:#c8102e}
 .r-chetak{background:#79bd1f}
 .r-super{background:#1e5ca8}
-.r-sangam .c-name,.r-sangam .c-sr,.r-sangam .c-win,.r-sangam .c-qty,.r-sangam .c-amt{background:#c8102e}
-.r-chetak .c-name,.r-chetak .c-sr,.r-chetak .c-win,.r-chetak .c-qty,.r-chetak .c-amt{background:#79bd1f}
-.r-super .c-name,.r-super .c-sr,.r-super .c-win,.r-super .c-qty,.r-super .c-amt{background:#1e5ca8}
+.r-sangam .c-name,.r-sangam .c-sr,.r-sangam .c-win,.r-sangam .c-qty,.r-sangam .c-amt,.r-sangam .c-buy{background:#c8102e}
+.r-chetak .c-name,.r-chetak .c-sr,.r-chetak .c-win,.r-chetak .c-qty,.r-chetak .c-amt,.r-chetak .c-buy{background:#79bd1f}
+.r-super .c-name,.r-super .c-sr,.r-super .c-win,.r-super .c-qty,.r-super .c-amt,.r-super .c-buy{background:#1e5ca8}
 /* Login bar */
 .loginbar{background:#0f766e;color:#fff;padding:14px 16px;border-top:3px solid #f5c542}
 .loginbar .row1{display:flex;align-items:center;gap:12px;flex-wrap:wrap}.loginbar .who{font-size:16.5px;font-weight:700}.loginbar .who small{display:block;font-weight:600;font-size:12.5px;color:#ccfbf1;margin-top:2px}
@@ -287,7 +294,7 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 @media(max-width:900px){.admin-body{grid-template-columns:minmax(0,1fr)}}
 @media(max-width:860px){
   /* The board does NOT reflow any more: the preview keeps the full
-     15-column table at every width, and so does the live board (the old
+     17-column table at every width, and so does the live board (the old
      card layout hid the header and stacked the rows). Everything else
      on the page keeps its fluid scaling; only the Result Board tiles go
      2-across here, for the same touch-target reason as before. */
@@ -382,7 +389,8 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 /* (Digit-box and BUY styles live in the grid block above, in the
    preview's values — nothing here overrides them.) */
 /* Result column used to be a button (click replays the Result Board);
-   it is now a cell holding the result button + the row's BUY button. */
+   it is now a cell holding only the result button — the row's BUY button
+   lives in its own .c-buy column beside Amt. */
 button.c-result { border: none; cursor: pointer; font-family: inherit; }
 button.c-result:hover { filter: brightness(0.97); }
 /* Per-game bet status line under a row. */
@@ -456,16 +464,16 @@ button.c-result:hover { filter: brightness(0.97); }
 .player-root .r-sangam{background:#e60023}
 .player-root .r-chetak{background:#84cc16;color:#111}
 .player-root .r-super{background:#2563eb}
-.player-root .r-sangam .c-name,.player-root .r-sangam .c-sr,.player-root .r-sangam .c-win,.player-root .r-sangam .c-qty,.player-root .r-sangam .c-amt{background:#e60023}
-.player-root .r-chetak .c-name,.player-root .r-chetak .c-sr,.player-root .r-chetak .c-win,.player-root .r-chetak .c-qty,.player-root .r-chetak .c-amt{background:#84cc16}
-.player-root .r-super .c-name,.player-root .r-super .c-sr,.player-root .r-super .c-win,.player-root .r-super .c-qty,.player-root .r-super .c-amt{background:#2563eb}
+.player-root .r-sangam .c-name,.player-root .r-sangam .c-sr,.player-root .r-sangam .c-win,.player-root .r-sangam .c-qty,.player-root .r-sangam .c-amt,.player-root .r-sangam .c-buy{background:#e60023}
+.player-root .r-chetak .c-name,.player-root .r-chetak .c-sr,.player-root .r-chetak .c-win,.player-root .r-chetak .c-qty,.player-root .r-chetak .c-amt,.player-root .r-chetak .c-buy{background:#84cc16}
+.player-root .r-super .c-name,.player-root .r-super .c-sr,.player-root .r-super .c-win,.player-root .r-super .c-qty,.player-root .r-super .c-amt,.player-root .r-super .c-buy{background:#2563eb}
 /* Row text: white on the red/blue rows (4.78:1 / 5.17:1), dark on the
    lime row (9.56:1). The old dark sub-names / Sr / Win on crimson were
    only 2.69:1 — white fixes that. */
 .player-root .r-sangam .c-name .agent,.player-root .r-sangam .c-sr,.player-root .r-sangam .c-win{color:#fff}
 .player-root .r-super .c-name .agent,.player-root .r-super .c-sr,.player-root .r-super .c-win{color:#fff}
 .player-root .c-result{background:#ffe600}
-.player-root .c-result .buybtn:hover{background:#fff59d}
+.player-root .c-buy .buybtn:hover{background:#fff59d}
 .player-root .dcell input.filled{background:#ffd400}
 .player-root .boxinput:focus{outline-color:#ffd700}
 /* Brighter teal login / account bar. */
