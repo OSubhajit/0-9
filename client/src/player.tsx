@@ -806,8 +806,7 @@ export function PlayerApp(props: {
         />
       )}
 
-      {/* Password reset opened from the Profile tab (and from the
-          standalone About page, which renders its own copy). */}
+      {/* Password reset opened from the Profile tab. */}
       {resetOpen && user && (
         <ResetPasswordModal
           initialPhone={user.phone}

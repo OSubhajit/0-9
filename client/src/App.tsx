@@ -79,8 +79,7 @@ export function App() {
 
   // Standalone About page: the dashboard's ABOUT button opens /about
   // in a new tab, and the page loads directly by URL with no login
-  // (about, how to play and rules are public; the Account & password
-  // block shows a login prompt for guests). Vercel rewrites /about
+  // (about, how to play and rules are public). Vercel rewrites /about
   // to index.html too.
   if (path === "/about") {
     return <AboutPage />;
