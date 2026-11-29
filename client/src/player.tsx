@@ -2864,7 +2864,10 @@ function LoginBar(props: {
 
 
 // Preview footer nav — the four orange buttons + the Android app badge.
-function FooterNav(props: {
+// Exported: the standalone /about and /result-chart pages render the
+// SAME nav, so MY ACCOUNT (and the other buttons) work there exactly
+// as on the dashboard — new tab via window.open.
+export function FooterNav(props: {
   onResultChart: () => void;
   onMyAccount: () => void;
   onUserLogin: () => void;

@@ -9,8 +9,16 @@
 // stay in the Profile section of My Account. The page needs no session
 // at all now, so it makes no API calls. Vercel rewrites /about to
 // index.html so the SPA boots here.
-import { useEffect } from "react";
-import { BET, inr } from "./player";
+//
+// The page renders the SAME footer nav as the dashboard (FooterNav),
+// so MY ACCOUNT works here exactly like RESULT CHART: a new tab via
+// window.open. There is no login dialog on this page, so USER LOGIN
+// opens /my-account in a new tab — a guest lands on the login window
+// there, a logged-in player on the account page. The nav sits in a
+// .player-root wrapper so it looks identical to the dashboard's nav
+// (deep-blue strip, orange buttons with dark text).
+import { useEffect, useState } from "react";
+import { BET, FooterNav, inr } from "./player";
 
 function AboutPanel() {
   return (
@@ -67,6 +75,7 @@ function AboutPanel() {
 }
 
 export function AboutPage() {
+  const [appNote, setAppNote] = useState("");
   useEffect(() => {
     document.title = "About — Ending World";
   }, []);
@@ -79,6 +88,18 @@ export function AboutPage() {
       <h1>About</h1>
       <AboutPanel />
       <p className="chart-foot">Ending World • About</p>
+      <div className="player-root">
+        <FooterNav
+          onResultChart={() => window.open("/result-chart", "_blank", "noopener")}
+          onMyAccount={() => window.open("/my-account", "_blank", "noopener")}
+          onUserLogin={() => window.open("/my-account", "_blank", "noopener")}
+          onAbout={() => window.open("/about", "_blank", "noopener")}
+          onApp={() => setAppNote("📱 Ending World Android App — coming soon.")}
+        />
+        {appNote && (
+          <p className="chart-note" role="status">{appNote}</p>
+        )}
+      </div>
     </div>
   );
 }
