@@ -8,7 +8,8 @@
 //
 // Everything money-shaped here is simulated: OTP codes are shown on
 // screen (no SMS is sent), top-ups are fake test payments (no Razorpay,
-// no real money), winnings credit a test wallet at ₹100 flat per winning entry,
+// no real money), winnings credit a test wallet at 2× the stake per
+// winning entry,
 // and claims are simulated test payouts to a UPI ID (no live payout).
 //
 // Game rules (Ending World, 30-minute draws):
@@ -25,8 +26,8 @@
 // - Least-selected digit wins, counted by ENTRIES; digits with 0 entries
 //   cannot win. Tie-break: lowest total stake on the digit, then
 //   smallest digit.
-// - ₹11 per entry, ₹100 flat per winning entry, paid into the Winning
-//   Amount only.
+// - ₹11 per entry, 2× the stake per winning entry (₹22 per ₹11 entry),
+//   paid into the Winning Amount only.
 // - Two-amount wallet: Deposit Amount (top-ups, ₹50–₹50,000 per deposit)
 //   can be used to play but can NEVER be claimed. Winning Amount (win
 //   credits only) is the only claimable money: claims open only when it
@@ -62,9 +63,11 @@ import { and, asc, desc, eq, gt, gte, inArray, lte, ne, sql } from "drizzle-orm"
 import * as schema from "./schema";
 
 const BET_RUPEES = 11;
-// Flat win: every winning entry pays ₹100 into the Winning Amount
-// (replaces the old 2× return).
-const WIN_FLAT_RUPEES = 100;
+// Win is 2× the stake: every winning entry pays twice its ₹11 stake
+// (₹22) into the Winning Amount. Losing stakes are already gone —
+// they were deducted when the bet was bought.
+const WIN_MULTIPLIER = 2;
+const WIN_PER_ENTRY = BET_RUPEES * WIN_MULTIPLIER;
 // --- 30-minute draw schedule (IST) ---
 // One cycle per draw: BETTING_MS betting, BET_LOCK_MS locked, then the
 // draw, then RESULT_MS of result display. BET_LOCK_MS is a named
@@ -339,8 +342,9 @@ async function getOrCreateRound(
 
 // Settle a round whose betting window has closed: compute the auto-result,
 // apply an armed admin swap if one exists, and credit each winning user
-// entry ₹100 flat into that user's Winning Amount (one win txn per user per
-// round), with win / plain-result notifications.
+// entry 2× its stake into that user's Winning Amount (one win txn per user
+// per round), with win / plain-result notifications. Losing stakes stay
+// lost — they were deducted at Buy time.
 async function settleRound(
   db: Db,
   round: typeof schema.rounds.$inferSelect,
@@ -392,7 +396,7 @@ async function settleRound(
 
   const finalDigit = round.overrideDigit ?? autoDigit;
 
-  // Aggregate winnings per user: ₹100 flat per winning entry.
+  // Aggregate winnings per user: 2× the stake per winning entry.
   const winByUser = new Map<number, number>();
   // Total staked per user, for the round-result notification.
   const stakeByUser = new Map<number, number>();
@@ -400,7 +404,7 @@ async function settleRound(
     if (b.isCrowd === 1 || b.userId === null) continue;
     stakeByUser.set(b.userId, (stakeByUser.get(b.userId) ?? 0) + b.stake);
     if (b.digit !== finalDigit) continue;
-    winByUser.set(b.userId, (winByUser.get(b.userId) ?? 0) + WIN_FLAT_RUPEES);
+    winByUser.set(b.userId, (winByUser.get(b.userId) ?? 0) + b.stake * WIN_MULTIPLIER);
   }
 
   const stmts: any[] = [];
@@ -432,7 +436,7 @@ async function settleRound(
         depositAfter: user.depositBalance,
         winningAfter: newWinning,
         ref: `round_${round.id}`,
-        note: `Won ${gameName(round.game as GameId)} draw #${round.id} — digit ${finalDigit} paid ₹100 into Winning Amount`,
+        note: `Won ${gameName(round.game as GameId)} draw #${round.id} — digit ${finalDigit} paid 2× (₹${credit}) into Winning Amount`,
         createdAt: now,
       }),
     );
@@ -442,7 +446,7 @@ async function settleRound(
         userId,
         "win",
         `Congratulations! You won ₹${credit} in ${gameName(round.game as GameId)}`,
-        `Digit ${finalDigit} won draw #${round.id} and paid ₹100 per entry. ₹${credit} has been added to your Winning Amount — it is now ₹${newWinning}. Only winnings can be claimed, and claims open when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}.`,
+        `Digit ${finalDigit} won draw #${round.id} and paid 2× your stake per winning entry. ₹${credit} has been added to your Winning Amount — it is now ₹${newWinning}. Only winnings can be claimed, and claims open when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}.`,
         now,
       ),
     );
@@ -905,7 +909,7 @@ async function roundSummary(
       if (b.userId !== userId) continue;
       myStake += b.stake;
       if (round.finalDigit !== null && b.digit === round.finalDigit) {
-        myReturn += WIN_FLAT_RUPEES;
+        myReturn += b.stake * WIN_MULTIPLIER;
       }
     }
   }
@@ -1269,7 +1273,8 @@ export const Actions = {
       phase: z.enum(["betting", "locked", "result", "closed"]),
       drawsOpen: z.boolean(),
       betPrice: z.number(),
-      winAmount: z.number(),
+      winMultiplier: z.number(),
+      winPerEntry: z.number(),
       drawId: z.string().nullable(),
       drawAt: z.number().nullable(),
       nextDrawAt: z.number(),
@@ -1431,7 +1436,8 @@ export const Actions = {
         phase: sync.phase,
         drawsOpen: sync.slot !== null,
         betPrice: BET_RUPEES,
-        winAmount: WIN_FLAT_RUPEES,
+        winMultiplier: WIN_MULTIPLIER,
+        winPerEntry: WIN_PER_ENTRY,
         drawId: sync.slot?.drawId ?? null,
         drawAt: sync.slot?.drawAt ?? null,
         nextDrawAt: sync.nextDrawAt,
@@ -1473,14 +1479,27 @@ export const Actions = {
     },
   }),
 
-  placeBet: defineAction({
+  // Type-then-Buy: the player types how many slots they want on each
+  // digit (the board's typed boxes), then presses BUY for one game.
+  // One call buys every typed digit at once: a single deduction from
+  // Deposit Amount first (Winning Amount only for the shortfall), one
+  // bet row per slot, one wallet txn. Nothing is deducted when the
+  // balance is too low or betting is locked/closed.
+  placeBuy: defineAction({
     description:
-      "Buys one or more ₹11 entries (slots) on a digit in one game for the current 30-minute draw. The total stake (slots × ₹11) is deducted from the Deposit Amount first, and only from the Winning Amount if the Deposit Amount is not enough. Fails when logged out, out of funds, draws are closed (outside 09:00-21:00 IST), or betting has locked (2 minutes before the draw).",
+      "Buys the player's typed selection for one game in the current 30-minute draw: a list of digits with slot counts (typed in the board's digit boxes). The total stake (total slots × ₹11) is deducted once from the Deposit Amount first, and only from the Winning Amount if the Deposit Amount is not enough. A win pays 2× the stake per winning entry into the Winning Amount; a loss keeps the stake. Fails when logged out, nothing is selected, out of funds, draws are closed, or betting has locked.",
     request: z.object({
       token: z.string().min(1),
       game: gameShape,
-      digit: z.number().int().min(0).max(9),
-      slots: z.number().int().min(1).max(100).default(1),
+      items: z
+        .array(
+          z.object({
+            digit: z.number().int().min(0).max(9),
+            slots: z.number().int().min(1).max(100),
+          }),
+        )
+        .min(1)
+        .max(10),
     }),
     response: z.object({
       balance: z.number(),
@@ -1488,10 +1507,11 @@ export const Actions = {
       winningBalance: z.number(),
       roundId: z.number(),
       game: gameShape,
-      digit: z.number(),
-      slots: z.number(),
+      items: z.array(
+        z.object({ digit: z.number(), slots: z.number() }),
+      ),
+      totalSlots: z.number(),
       totalStake: z.number(),
-      myEntriesOnDigit: z.number(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
@@ -1506,14 +1526,19 @@ export const Actions = {
       if (now >= round.endsAt || round.status !== "open") {
         throw new Error("Betting has locked for this draw (2 minutes before the draw). Wait for the next draw.");
       }
-      // One tap buys `slots` entries at ₹11 each (the player types the
-      // amount in ₹ in the board/pay panel; it must be a multiple of 11).
-      const slots = args.slots ?? 1;
-      const totalStake = slots * BET_RUPEES;
+      // One digit at most once per Buy, and a real selection.
+      const seen = new Set<number>();
+      for (const it of args.items) {
+        if (seen.has(it.digit)) throw new Error("Each digit can appear only once in a Buy.");
+        seen.add(it.digit);
+      }
+      const totalSlots = args.items.reduce((a, it) => a + it.slots, 0);
+      if (totalSlots < 1) throw new Error("Type how many slots you want on a digit first, then press BUY.");
+      const totalStake = totalSlots * BET_RUPEES;
       const total = user.depositBalance + user.winningBalance;
       if (total < totalStake) {
         throw new Error(
-          `Not enough balance for ${slots} ${slots === 1 ? "entry" : "entries"} (₹${totalStake}). Deposit test money in Wallet to keep playing — stakes come from your Deposit Amount first, then your Winning Amount.`,
+          `Not enough balance for ${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (₹${totalStake}). Your balance is ₹${total} — deposit test money in Wallet to keep playing. Nothing was deducted.`,
         );
       }
       // Deposit Amount first; Winning Amount only covers the shortfall.
@@ -1522,6 +1547,9 @@ export const Actions = {
       const newDeposit = user.depositBalance - fromDeposit;
       const newWinning = user.winningBalance - fromWinning;
       const newBalance = newDeposit + newWinning;
+      const picked = args.items
+        .map((it) => `${it.slots} on digit ${it.digit}`)
+        .join(", ");
       const stmts: any[] = [
         db
           .update(schema.users)
@@ -1531,16 +1559,18 @@ export const Actions = {
             balance: newBalance,
           })
           .where(eq(schema.users.id, user.id)),
-        ...Array.from({ length: slots }, () =>
-          db.insert(schema.bets).values({
-            roundId: round.id,
-            game: args.game,
-            userId: user.id,
-            digit: args.digit,
-            stake: BET_RUPEES,
-            isCrowd: 0,
-            createdAt: now,
-          }),
+        ...args.items.flatMap((it) =>
+          Array.from({ length: it.slots }, () =>
+            db.insert(schema.bets).values({
+              roundId: round.id,
+              game: args.game,
+              userId: user.id,
+              digit: it.digit,
+              stake: BET_RUPEES,
+              isCrowd: 0,
+              createdAt: now,
+            }),
+          ),
         ),
         db.insert(schema.walletTxns).values({
           userId: user.id,
@@ -1552,24 +1582,13 @@ export const Actions = {
           ref: `round_${round.id}`,
           note:
             fromWinning > 0
-              ? `${slots} ${slots === 1 ? "entry" : "entries"} on digit ${args.digit} — ${gameName(args.game)} draw #${round.id} (₹${totalStake}; ₹${fromDeposit} from Deposit Amount + ₹${fromWinning} from Winning Amount)`
-              : `${slots} ${slots === 1 ? "entry" : "entries"} on digit ${args.digit} — ${gameName(args.game)} draw #${round.id} (₹${totalStake})`,
+              ? `${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (${picked}) — ${gameName(args.game)} draw #${round.id} (₹${totalStake}; ₹${fromDeposit} from Deposit Amount + ₹${fromWinning} from Winning Amount)`
+              : `${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (${picked}) — ${gameName(args.game)} draw #${round.id} (₹${totalStake})`,
           createdAt: now,
         }),
       ];
       const [first, ...rest] = stmts;
       if (first) await db.batch([first, ...rest]);
-
-      const mine = await db
-        .select()
-        .from(schema.bets)
-        .where(
-          and(
-            eq(schema.bets.roundId, round.id),
-            eq(schema.bets.userId, user.id),
-            eq(schema.bets.digit, args.digit),
-          ),
-        );
       ctx.invalidateQueries();
       return {
         balance: newBalance,
@@ -1577,10 +1596,9 @@ export const Actions = {
         winningBalance: newWinning,
         roundId: round.id,
         game: args.game,
-        digit: args.digit,
-        slots,
+        items: args.items,
+        totalSlots,
         totalStake,
-        myEntriesOnDigit: mine.length,
       };
     },
   }),

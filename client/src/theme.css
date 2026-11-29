@@ -136,7 +136,14 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .dcell{display:flex;align-items:center;justify-content:center;padding:9px 4px;border-right:1px solid rgba(255,255,255,.35)}
 .dcell input,.boxinput{width:100%;max-width:68px;height:36px;border:2px solid #6b7280;border-radius:6px;background:#fff;color:#000;text-align:center;font-size:17px;font-weight:700;box-shadow:inset 0 2px 3px rgba(0,0,0,.2);-moz-appearance:textfield;appearance:textfield}
 .dcell input::-webkit-outer-spin-button,.dcell input::-webkit-inner-spin-button{-webkit-appearance:none}
-.dcell input:focus,.boxinput:focus{outline:3px solid #f5c542;outline-offset:0;border-color:#111}
+/* Digit boxes: NO black outline or black border when typing — the
+   preview's fix. Focus shows only the pale-yellow filled state (when a
+   value is typed) and the plain grey border; nothing black appears. */
+.dcell input:focus{outline:none;border-color:#6b7280;box-shadow:inset 0 2px 3px rgba(0,0,0,.2)}
+.dcell input::placeholder{color:#111;font-weight:900;opacity:1}
+.dcell input.filled{background:#fef9c3}
+.dcell input:disabled{opacity:.55;cursor:not-allowed}
+.boxinput:focus{outline:3px solid #f5c542;outline-offset:0;border-color:#111}
 .c-result{background:#fef3c7;color:#111;flex-direction:column}.c-result .rnum{font-size:clamp(23px,3vw,31px);font-weight:900;line-height:1.1}.c-result .rnum.time{font-size:clamp(15px,1.8vw,20px)}.c-result .rlab{display:none}
 .r-sangam .c-name{background:#0e7490}.r-chetak .c-name{background:#15803d}.r-super .c-name{background:#7c3aed}
 .r-sangam .c-sr,.r-sangam .c-win,.r-sangam .c-qty,.r-sangam .c-amt,.r-sangam .digits{background:#b91c1c}
@@ -327,29 +334,28 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .ew-shake { animation: ew-shake 0.45s ease-in-out both; }
 
 /* ---- Real-app adaptations of the preview DOM ---- */
-/* Digit boxes are buttons (tap = buy slots at ₹11 each via placeBet), not
-   the preview's qty inputs: there is no bulk-bet server action. The boxes
-   are blank white boxes showing only the digit number. */
-button.dcell {
+/* Digit boxes are typed inputs (type slots per digit, then BUY): each
+   cell is a white box holding one input. A filled box is pale yellow
+   with the same plain grey border — no black ring, no black outline. */
+.dcell {
   background: #fff;
   border: 1px solid #d1d5db;
   border-radius: 6px;
   margin: 2px;
-  cursor: pointer;
   font-family: inherit;
   flex-direction: column;
   gap: 1px;
   position: relative;
   min-height: 52px;
 }
-button.dcell:disabled { cursor: not-allowed; opacity: 0.55; }
-button.dcell:hover:not(:disabled) { background: #fef9c3; }
-.dcell .dnum { display: block; font-size: clamp(18px,2.5vw,26px); font-weight: 900; line-height: 1.05; color: #111; }
-/* The button already shows its digit, so the preview's mobile
-   ::before digit label would duplicate it. */
-@media (max-width: 860px) {
-  .dcell::before { display: none; }
-}
+.dcell input{border:2px solid #6b7280;box-shadow:none;max-width:none}
+.dcell input.filled{border-color:#6b7280}
+.dcell input:hover:not(:disabled) { background: #fef9c3; }
+/* BUY row under each game row: one BUY button per game + a summary. */
+.buyrow{display:flex;gap:10px;align-items:center;background:#fff;padding:8px 14px 10px;flex-wrap:wrap}
+.buybtn{padding:10px 26px;font-size:16px}
+.buybtn:disabled{opacity:.5;cursor:not-allowed;filter:none}
+.buysum{font-size:13.5px;font-weight:700;color:#0f766e}
 /* Result column is a button (click replays the Result Board). */
 button.c-result { border: none; cursor: pointer; font-family: inherit; }
 button.c-result:hover { filter: brightness(0.97); }
