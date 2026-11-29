@@ -16,6 +16,7 @@
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { useInspectDeterrents } from "./deterrents";
 
 const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
 
@@ -208,6 +209,8 @@ function DatePickerPopup(props: {
 }
 
 export function ResultChartPage() {
+  // Inspect deterrents, same as the player dashboard (deterrent only).
+  useInspectDeterrents();
   const today = istParts(Date.now());
   const [selected, setSelected] = useState<DateParts>(today);
   const [fieldText, setFieldText] = useState(toDisplay(today));

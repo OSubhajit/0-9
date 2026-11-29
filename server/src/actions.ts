@@ -52,6 +52,7 @@
 //   real money ever moves. The admin console has the same receive QR
 //   and scanner.
 
+import { createHash, timingSafeEqual } from "node:crypto";
 import {
 defineAction,
 z,
@@ -194,6 +195,44 @@ const ADMIN_PHONE = process.env.ADMIN_PHONE ?? "";
 // wrong password is rejected with a generic message and opens nothing.
 const ADMIN_PASSWORD = process.env.ADMIN_PASSWORD ?? "";
 const ADMIN_GRANT_TTL_MS = 5 * 60_000;
+
+// --- Brute-force guards (in-memory, per process) -------------------
+// The IP-level limits in index.ts cap total request volume; these
+// per-phone / per-grant limits stop guessing concentrated on one
+// target even when it is spread across IPs. Generous on purpose:
+// a real user mistypes an OTP or a password a few times, never
+// dozens. A locked-out target just needs a fresh OTP (requestOtp)
+// to try again — nothing here locks a real account permanently.
+
+// OTP requests: at most 5 fresh codes per phone in 10 minutes.
+const OTP_REQUEST_WINDOW_MS = 10 * 60_000;
+const OTP_REQUEST_MAX = 5;
+const otpRequestHits = new Map<string, number[]>();
+
+// Wrong OTP codes: at most 10 failed verifies per phone in 15 minutes.
+const OTP_FAIL_WINDOW_MS = 15 * 60_000;
+const OTP_FAIL_MAX = 10;
+const otpFailHits = new Map<string, number[]>();
+
+// Wrong console passwords: at most 5 failed attempts per grant.
+// The 5th failure destroys the grant, so the attacker must get a
+// fresh grant (fresh OTP for the admin number) before trying again.
+const CONSOLE_FAIL_MAX = 5;
+const consoleFailHits = new Map<string, number>();
+
+function pruneHits(map: Map<string, number[]>, key: string, windowMs: number, now: number): number[] {
+  const kept = (map.get(key) ?? []).filter((t) => now - t < windowMs);
+  map.set(key, kept);
+  return kept;
+}
+
+// Constant-time password check: compare SHA-256 digests so the
+// comparison time never depends on how many leading characters match.
+function passwordMatches(candidate: string, expected: string): boolean {
+  const a = createHash("sha256").update(candidate).digest();
+  const b = createHash("sha256").update(expected).digest();
+  return timingSafeEqual(a, b);
+}
 type Db = SpaceDb<typeof schema>;
 
 // Test-mode placeholder password hash. This is a demo build with no real
@@ -743,7 +782,10 @@ async function claimInfo(
 }
 
 function fmtDateTime(ms: number): string {
+  // Explicit IST: the server runs in UTC, and without a timeZone this
+  // printed the UTC time (09:00 IST showed as "03:30 am").
   return new Date(ms).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
     day: "numeric",
     month: "short",
     hour: "2-digit",
@@ -1013,6 +1055,13 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
+      // Per-phone OTP request limit (on top of the per-IP limit in
+      // index.ts): at most 5 fresh codes per number in 10 minutes.
+      const hits = pruneHits(otpRequestHits, args.phone, OTP_REQUEST_WINDOW_MS, now);
+      if (hits.length >= OTP_REQUEST_MAX) {
+        throw new Error("Too many OTP requests for this number. Please wait a few minutes and try again.");
+      }
+      hits.push(now);
       const code = randomCode();
       await db.insert(schema.otpCodes).values({
         phone: args.phone,
@@ -1056,6 +1105,13 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
+      // Per-phone wrong-OTP lockout: 10 failed codes in 15 minutes
+      // blocks further attempts for this number until the window passes
+      // (a fresh OTP is needed then — codes expire after 5 minutes).
+      const priorFails = pruneHits(otpFailHits, args.phone, OTP_FAIL_WINDOW_MS, now);
+      if (priorFails.length >= OTP_FAIL_MAX) {
+        throw new Error("Too many wrong OTP attempts for this number. Please wait a few minutes and request a new code.");
+      }
       const codes = await db
         .select()
         .from(schema.otpCodes)
@@ -1069,8 +1125,11 @@ export const Actions = {
         .limit(1);
       const otp = codes[0];
       if (!otp || otp.code !== args.code) {
+        priorFails.push(now);
         throw new Error("Wrong OTP. Check the code shown on screen and try again.");
       }
+      // A correct code clears the failure count for this number.
+      otpFailHits.delete(args.phone);
       if (otp.expiresAt < now) {
         throw new Error("That OTP has expired. Request a new one.");
       }
@@ -2123,10 +2182,23 @@ export const Actions = {
           "This sign-in has expired. Log in again to continue.",
         );
       }
-      if (args.password !== ADMIN_PASSWORD) {
+      if (!passwordMatches(args.password, ADMIN_PASSWORD)) {
         // Generic on purpose: it confirms nothing about the password.
+        // 5th wrong attempt on this grant destroys the grant (lockout):
+        // a fresh OTP — and a fresh grant — is needed before the
+        // console password can be tried again.
+        const fails = (consoleFailHits.get(args.grant) ?? 0) + 1;
+        if (fails >= CONSOLE_FAIL_MAX) {
+          consoleFailHits.delete(args.grant);
+          await db
+            .delete(schema.adminGrants)
+            .where(eq(schema.adminGrants.token, args.grant));
+          throw new Error("Too many wrong attempts. This sign-in has expired — log in again to continue.");
+        }
+        consoleFailHits.set(args.grant, fails);
         throw new Error("Incorrect password. Please try again.");
       }
+      consoleFailHits.delete(args.grant);
       // Single-use: the grant is consumed before the session is issued.
       await db
         .delete(schema.adminGrants)
