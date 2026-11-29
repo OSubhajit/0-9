@@ -105,6 +105,15 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
     setStatus("idle");
   };
 
+  // Dismiss a camera error and go back to the idle button. Retrying
+  // also clears it (start() sets the error to ""), but a tap that
+  // fails again looks identical to the old message staying put, so
+  // the user needs an explicit way to clear it.
+  const dismissError = () => {
+    setStatus("idle");
+    setError("");
+  };
+
   const start = async () => {
     // start() is only ever called from the button's onClick, so the
     // camera request always runs inside a user gesture — iOS Safari
@@ -222,12 +231,21 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
     rafRef.current = requestAnimationFrame(tick);
   };
 
+  // The video area opens ONLY once a stream is attached and playing
+  // (videoReady). During "starting" the black video box is not shown
+  // at all — it used to flash on screen while getUserMedia was still
+  // pending, and on a camera-less device it flashed and then vanished
+  // when the error arrived. The <video> element stays mounted inside
+  // the collapsed (0fr, overflow-hidden) container so start() can
+  // attach the stream to it; it is clipped, not visible, until ready.
   const open =
-    status === "starting" || status === "scanning" || status === "success";
+    videoReady && (status === "scanning" || status === "success");
+  const showOpenButton =
+    status === "idle" || status === "denied" || status === "unsupported";
 
   return (
     <div>
-      {!open && (
+      {showOpenButton && (
         <button
           type="button"
           onClick={start}
@@ -236,21 +254,56 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
           Open camera scanner
         </button>
       )}
-      {status === "denied" && (
-        <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
-          {error} Use the manual pay-string entry below instead — it works
-          the same way.
+      {status === "starting" && (
+        <p className="mt-2 flex items-center gap-2 text-sm text-[var(--dim)]">
+          <span>Starting camera…</span>
+          <button
+            type="button"
+            onClick={close}
+            className="border border-[var(--border)] px-2 py-0.5 text-xs"
+          >
+            Cancel
+          </button>
         </p>
       )}
+      {status === "denied" && (
+        <div className="mt-1 flex items-start gap-2">
+          <p role="alert" className="flex-1 text-sm text-[var(--danger)]">
+            {error} Use the manual pay-string entry below instead — it
+            works the same way.
+          </p>
+          <button
+            type="button"
+            onClick={dismissError}
+            aria-label="Dismiss camera error"
+            className="shrink-0 border border-[var(--border)] px-2 py-0.5 text-sm leading-5"
+          >
+            ×
+          </button>
+        </div>
+      )}
       {status === "unsupported" && (
-        <p className="mt-1 text-sm text-[var(--dim)]">
-          This browser has no camera access. Use the manual pay-string entry
-          below instead — it works the same way.
-        </p>
+        <div className="mt-1 flex items-start gap-2">
+          <p className="flex-1 text-sm text-[var(--dim)]">
+            This browser has no camera access. Use the manual pay-string
+            entry below instead — it works the same way.
+          </p>
+          <button
+            type="button"
+            onClick={dismissError}
+            aria-label="Dismiss camera message"
+            className="shrink-0 border border-[var(--border)] px-2 py-0.5 text-sm leading-5"
+          >
+            ×
+          </button>
+        </div>
       )}
       {/* The video area collapses open/closed with an animated height
           (grid-template-rows trick) instead of appearing instantly, so
-          the manual-entry fields below it glide instead of jumping. */}
+          the manual-entry fields below it glide instead of jumping.
+          It opens only once the stream is playing (see `open` above):
+          while the camera is starting there is no black box on screen
+          at all, just the "Starting camera…" line. */}
       <div
         className="qr-scan-collapse"
         data-open={open ? "true" : "false"}
@@ -272,11 +325,6 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
                 videoReady ? "qr-video-ready" : ""
               }`}
             />
-            {status === "starting" && (
-              <p className="absolute inset-0 flex items-center justify-center text-sm text-white/80">
-                Starting camera…
-              </p>
-            )}
             {status === "scanning" && (
               <p className="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-center text-xs text-white">
                 Point the camera at an Ending World QR code
