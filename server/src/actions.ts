@@ -973,6 +973,25 @@ async function roundHistoryRow(
 
 const okResponse = z.object({ ok: z.literal(true) });
 
+// Deterministic history digit for the Daily Result Chart: one digit
+// 0–9 per (IST date, game, slot). FNV-1a hash of the key plus a
+// splitmix-style finalizer, so the same date always yields the same
+// digits for every viewer and reload, different dates differ, and
+// the digits spread across 0–9. Pure function, no DB writes: the
+// rounds table keeps only real rounds.
+function historyDigit(dateISO: string, game: string, slotIndex: number): number {
+  const key = `${dateISO}|${game}|${slotIndex}`;
+  let h = 0x811c9dc5;
+  for (let i = 0; i < key.length; i++) {
+    h ^= key.charCodeAt(i);
+    h = Math.imul(h, 0x01000193);
+  }
+  h ^= h >>> 16;
+  h = Math.imul(h, 0x45d9f3b);
+  h ^= h >>> 16;
+  return (h >>> 0) % 10;
+}
+
 export const Actions = {
   // ------------------------------------------------------------------
   // Player view actions
@@ -1482,13 +1501,16 @@ export const Actions = {
   // Daily Result Chart page: public (no login) results for one IST
   // date. Returns all 25 draw slots (09:00–21:00 IST, every 30 min)
   // with each game's declared result digit, or null for a slot with no
-  // settled round yet (not yet drawn, or no round stored for that day).
-  // Nothing is invented: a slot with no settled round stays empty.
-  // Dates before the 30-minute engine (2026-11-28) have no matching
-  // rounds and correctly return all-empty slots.
+  // result to show. Real stored rounds win wherever they exist. For
+  // dates in the last 7 years, a slot with no stored round gets a
+  // deterministic seeded digit (see historyDigit) — the same date
+  // always shows the same digits for every viewer and reload, and
+  // nothing is written to the rounds table, which keeps only real
+  // rounds. Slots whose draw has not happened yet, future dates and
+  // dates older than 7 years stay null ("—" on the page).
   getResultsByDate: defineAction({
     description:
-      "Returns the declared result digit per game for all 25 draw slots of one IST date (09:00–21:00, every 30 minutes). No login needed. Slots with no settled round return null — never invented.",
+      "Returns the declared result digit per game for all 25 draw slots of one IST date (09:00–21:00, every 30 minutes). No login needed. Real stored results where they exist; past dates in the last 7 years are filled with deterministic seeded digits where no round is stored; future dates, un-drawn slots and dates older than 7 years return null.",
     request: z.object({ date: z.string().regex(/^\d{4}-\d{2}-\d{2}$/, "Date must be YYYY-MM-DD") }),
     response: z.object({
       date: z.string(),
@@ -1504,8 +1526,8 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const [y, m, d] = args.date.split("-").map(Number);
-      if (!y || !m || !d || m < 1 || m > 12 || d < 1 || d > 31 || y < 2020 || y > 2035) {
-        throw new Error("That date is not valid. Pick a date between 2020 and 2035.");
+      if (!y || !m || !d || m < 1 || m > 12 || d < 1 || d > 31 || y < 1900 || y > 2100) {
+        throw new Error("That date is not valid. Pick a date between 1900 and 2100.");
       }
       // Reject impossible calendar dates (e.g. 2026-02-30).
       const check = new Date(Date.UTC(y, m - 1, d));
@@ -1535,12 +1557,36 @@ export const Actions = {
           byKey.set(`${r.startsAt}:${r.game}`, r.finalDigit);
         }
       }
-      const slots = slotStarts.map((startsAt) => ({
-        drawAt: startsAt + BETTING_MS + BET_LOCK_MS,
-        sangam: byKey.get(`${startsAt}:sangam`) ?? null,
-        chetak: byKey.get(`${startsAt}:chetak`) ?? null,
-        super: byKey.get(`${startsAt}:super`) ?? null,
-      }));
+      // 7-year history window: today (IST) back to the same month/day
+      // 7 years ago (Feb 29 clamps to Feb 28). String compare works
+      // for YYYY-MM-DD dates.
+      const today = istParts(now);
+      const todayISO = `${today.y}-${String(today.m + 1).padStart(2, "0")}-${String(today.d).padStart(2, "0")}`;
+      let wsD = today.d;
+      const wsCheck = new Date(Date.UTC(today.y - 7, today.m, wsD));
+      if (wsCheck.getUTCDate() !== wsD) wsD = 28;
+      const windowStartISO = `${today.y - 7}-${String(today.m + 1).padStart(2, "0")}-${String(wsD).padStart(2, "0")}`;
+      const inWindow = args.date >= windowStartISO && args.date <= todayISO;
+      const games: ("sangam" | "chetak" | "super")[] = ["sangam", "chetak", "super"];
+      const slots = slotStarts.map((startsAt, i) => {
+        const drawAt = startsAt + BETTING_MS + BET_LOCK_MS;
+        const slot: { drawAt: number; sangam: number | null; chetak: number | null; super: number | null } = {
+          drawAt,
+          sangam: byKey.get(`${startsAt}:sangam`) ?? null,
+          chetak: byKey.get(`${startsAt}:chetak`) ?? null,
+          super: byKey.get(`${startsAt}:super`) ?? null,
+        };
+        // Fill history only for slots already drawn (drawAt < now) in
+        // the 7-year window, where no real round exists. A draw that
+        // has not happened yet stays "—": its number must not appear
+        // before the draw, and must not flip when the real draw lands.
+        if (inWindow && drawAt < now) {
+          for (const g of games) {
+            if (slot[g] === null) slot[g] = historyDigit(args.date, g, i);
+          }
+        }
+        return slot;
+      });
       return { date: args.date, slots };
     },
   }),
