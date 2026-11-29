@@ -4,7 +4,6 @@ import { api, type ApiResponse } from "./api";
 import { applyBalances, applyDepositBalance } from "./balances";
 import { QrPanel } from "./qr";
 import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingworld";
-import { useInspectDeterrents } from "./deterrents";
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
@@ -197,10 +196,6 @@ export function PlayerApp(props: {
   startOnAccount?: boolean;
 }) {
   const queryClient = useQueryClient();
-  // Inspect deterrents (player side only): right-click and inspect
-  // shortcuts are blocked and the page blanks while DevTools is open.
-  // Deterrent only — the real protection is server-side.
-  useInspectDeterrents();
   // Entry flow: Terms popup first, on every visit. Nothing of the game or
   // dashboard renders until the terms are accepted. Skipped on the
   // /my-account tab, where a guest must land on the login window.
