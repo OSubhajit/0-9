@@ -1,4 +1,4 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from "react";
+import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { applyBalances, applyDepositBalance } from "./balances";
@@ -2148,10 +2148,10 @@ function LastResultsSection(props: {
 }
 
 // Typed digit boxes: the player types how many slots they want on each
-// digit (e.g. 5 in the 0 box), for every digit 0–9. The boxes stay blank
-// white boxes showing only the digit number when empty (placeholder),
-// with no entry counts, no rupee totals, no "LEAST PICKED" tags inside
-// the grid. Nothing is bought by typing — BUY confirms the whole row.
+// digit (e.g. 5 in the 0 box), for every digit 0–9. The boxes are empty
+// white boxes like the preview — the digit number lives in the header
+// above each column, not inside the box. Nothing is bought by typing —
+// BUY (in the result cell of that row) confirms the whole row.
 function DigitInputs(props: {
   game: "sangam" | "chetak" | "super";
   gameName: string;
@@ -2173,7 +2173,6 @@ function DigitInputs(props: {
               step={1}
               className={v > 0 ? "filled" : ""}
               value={v > 0 ? String(v) : ""}
-              placeholder={String(digit)}
               aria-label={`${props.gameName} — slots on digit ${digit}`}
               disabled={props.disabled}
               onChange={(e) => {
@@ -3009,26 +3008,30 @@ function BettingBoard(props: {
   const bettingOpen = live && props.phase === "betting";
   return (
     <section className="grid" aria-label="Number selection board">
-      <div className="ghead" aria-hidden="true">
-        <div>Name</div>
-        <div>Sr.</div>
-        <div>Win</div>
-        {Array.from({ length: 10 }, (_, d) => (
-          <div key={d}>{d}</div>
-        ))}
-        <div>Qty.</div>
-        <div>Amt.</div>
-        <div>{drawTime}</div>
-      </div>
-      {games.map((g) => {
-        const st = status[g.game];
-        const values = typed[g.game] ?? new Array(10).fill(0);
-        const qty = values.reduce((a, v) => a + v, 0);
-        const amt = qty * BET;
-        const buying = buy.isPending && buy.variables?.game === g.game;
-        return (
-          <Fragment key={g.game}>
+      {/* The board is the chat preview's table: header + three rows in
+          one gold-bordered table. Per-row status lines render below the
+          table, not inside it. */}
+      <div className="board-table">
+        <div className="ghead" aria-hidden="true">
+          <div>Name</div>
+          <div>Sr.</div>
+          <div>Win</div>
+          {Array.from({ length: 10 }, (_, d) => (
+            <div key={d}>{d}</div>
+          ))}
+          <div>Qty.</div>
+          <div>Amt.</div>
+          <div>{drawTime}</div>
+        </div>
+        {games.map((g) => {
+          const st = status[g.game];
+          const values = typed[g.game] ?? new Array(10).fill(0);
+          const qty = values.reduce((a, v) => a + v, 0);
+          const amt = qty * BET;
+          const buying = buy.isPending && buy.variables?.game === g.game;
+          return (
             <div
+              key={g.game}
               className={`grow ${GAME_ROW_CLASS[g.game] ?? "r-sangam"}`}
               data-game={g.game}
             >
@@ -3068,56 +3071,52 @@ function BettingBoard(props: {
                   aria-label={`${g.name} total amount in rupees — display only`}
                 />
               </div>
-              <button
-                type="button"
-                className="c-result"
-                onClick={props.onReplayResult}
-                aria-label={`Last result for ${g.name} — replay result board`}
-              >
-                <span className="rlab">
-                  {g.lastResult ? "LAST RESULT" : "DRAW TIME"}
-                </span>
-                <span className={`rnum${g.lastResult ? "" : " time"}`}>
-                  {g.lastResult ? g.lastResult.finalDigit : drawTime}
-                </span>
-              </button>
-            </div>
-            <div className="buyrow">
-              <button
-                type="button"
-                className="btn-go buybtn"
-                disabled={!bettingOpen || qty === 0 || buying}
-                onClick={() => {
-                  if (!props.loggedIn) {
-                    props.onNeedLogin();
-                    return;
-                  }
-                  buy.mutate({
-                    game: g.game,
-                    items: values
-                      .map((slots, digit) => ({ digit, slots }))
-                      .filter((it) => it.slots > 0),
-                  });
-                }}
-              >
-                {buying ? "BUYING…" : "BUY"}
-              </button>
-              <span className="buysum">
-                {qty > 0
-                  ? `${qty} ${qty === 1 ? "entry" : "entries"} · ${inr(amt)} — press BUY to confirm`
-                  : "Type slots in the digit boxes, then press BUY"}
-              </span>
-            </div>
-            {st && (
-              <div
-                className={`grow-msg${st.err ? " err" : ""}`}
-                role={st.err ? "alert" : "status"}
-              >
-                {st.msg}
+              <div className="c-result">
+                <button
+                  type="button"
+                  className="rnum-btn"
+                  onClick={props.onReplayResult}
+                  aria-label={`Last result for ${g.name} — replay result board`}
+                >
+                  <span className={`rnum${g.lastResult ? "" : " time"}`}>
+                    {g.lastResult ? g.lastResult.finalDigit : drawTime}
+                  </span>
+                </button>
+                <button
+                  type="button"
+                  className="buybtn"
+                  disabled={!bettingOpen || qty === 0 || buying}
+                  onClick={() => {
+                    if (!props.loggedIn) {
+                      props.onNeedLogin();
+                      return;
+                    }
+                    buy.mutate({
+                      game: g.game,
+                      items: values
+                        .map((slots, digit) => ({ digit, slots }))
+                        .filter((it) => it.slots > 0),
+                    });
+                  }}
+                >
+                  {buying ? "BUYING…" : "BUY"}
+                </button>
               </div>
-            )}
-          </Fragment>
-        );
+            </div>
+          );
+        })}
+      </div>
+      {games.map((g) => {
+        const st = status[g.game];
+        return st ? (
+          <div
+            key={`msg-${g.game}`}
+            className={`grow-msg${st.err ? " err" : ""}`}
+            role={st.err ? "alert" : "status"}
+          >
+            {st.msg}
+          </div>
+        ) : null;
       })}
       {!live && <p className="grow-msg">Connecting to live draws…</p>}
       <p className="grow-msg">
