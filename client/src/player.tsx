@@ -7,8 +7,6 @@ import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingwo
 
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
-type LastResultsData = ApiResponse<typeof api, "getLastResults">;
-type LastResultItem = LastResultsData["results"][number];
 type Wallet = ApiResponse<typeof api, "getWallet">;
 type SessionUser = NonNullable<ApiResponse<typeof api, "getSession">["user"]>;
 
@@ -354,16 +352,6 @@ export function PlayerApp(props: {
     refetchInterval: 5000,
   });
   const unreadCount = notif.data?.unreadCount ?? 0;
-
-  // Last Results — the latest 100 settled rounds, newest first. Refreshed
-  // every 3s so a new result appears and the oldest drops off automatically
-  // once the list passes 100.
-  const lastResults = useQuery({
-    queryKey: ["lastResults", token],
-    queryFn: () => api.getLastResults({ token }),
-    enabled: !!user && token.length > 0,
-    refetchInterval: 3000,
-  });
 
   // Local 100ms tick for a smooth countdown, corrected by the server clock
   // offset from the latest getState response. The server decides results;
@@ -786,11 +774,6 @@ export function PlayerApp(props: {
                   wallet={wallet.data}
                 />
 
-                <LastResultsSection
-                  results={lastResults.data?.results ?? data?.history ?? []}
-                  isLoading={lastResults.isPending}
-                  loggedIn={!!user}
-                />
               </>
             )}
 
@@ -2062,141 +2045,6 @@ function RoundRow({ r, loggedIn }: { r: RoundSummary; loggedIn: boolean }) {
         </p>
       )}
     </li>
-  );
-}
-
-function LastResultRow({
-  r,
-  loggedIn,
-}: {
-  r: LastResultItem;
-  loggedIn: boolean;
-}) {
-  const resultTime = r.settledAt ?? r.startsAt;
-  const played = loggedIn && r.myStake > 0;
-  const won = played && r.myReturn > 0;
-  const lost = played && r.myReturn === 0;
-  return (
-    <li className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2.5">
-      <div className="flex items-start justify-between gap-3">
-        <div className="min-w-0">
-          <p className="mono text-sm font-bold">
-            Draw #{r.id}
-            <span className="ml-2 text-xs font-normal text-[var(--dim)]">
-              {dateTimeOf(resultTime)} · {timeOf(resultTime)}
-            </span>
-          </p>
-          <p className="mt-0.5 text-xs text-[var(--dim)]">
-            {r.totalEntries} entries · Pool {inr(r.totalPool)}
-            {r.payoutTotal > 0 ? ` · Paid out ${inr(r.payoutTotal)}` : ""}
-          </p>
-        </div>
-        <div className="shrink-0 text-center">
-          <p className="text-[10px] tracking-widest text-[var(--dim)]">
-            WINNING DIGIT
-          </p>
-          <p className="mono text-2xl leading-none font-bold text-[var(--win)]">
-            {r.finalDigit ?? "—"}
-          </p>
-        </div>
-      </div>
-
-      {loggedIn ? (
-        played ? (
-          <div
-            className={`mt-2 flex flex-wrap items-center gap-x-3 gap-y-1 border px-2 py-1.5 text-xs ${
-              won
-                ? "border-[var(--win)] bg-[var(--surface-2)]"
-                : "border-[var(--border)] bg-[var(--surface-2)]"
-            }`}
-          >
-            <span
-              className={`mono font-bold tracking-wider ${won ? "text-[var(--win)]" : "text-[var(--danger)]"}`}
-            >
-              {won ? "✓ YOU WON" : "✕ YOU LOST"}
-            </span>
-            <span className="mono text-[var(--dim)]">
-              Staked {inr(r.myStake)}
-            </span>
-            <span className="mono">
-              Payout{" "}
-              <span className={won ? "font-bold text-[var(--win)]" : ""}>
-                {inr(r.myReturn)}
-              </span>
-            </span>
-            <span
-              className={`mono font-bold ${r.myNet >= 0 ? "text-[var(--win)]" : "text-[var(--danger)]"}`}
-            >
-              Net {r.myNet >= 0 ? "+" : "−"}
-              {inr(Math.abs(r.myNet))}
-            </span>
-            {lost && (
-              <span className="text-[var(--dim)]">No payout this round</span>
-            )}
-          </div>
-        ) : (
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            You didn't play this round — no stake, no payout.
-          </p>
-        )
-      ) : null}
-
-      <p className="mono mt-1.5 text-[11px] text-[var(--dim)]">
-        {r.counts
-          .map((c, d) => `${d}:${c}`)
-          .join("  ")}
-      </p>
-    </li>
-  );
-}
-
-function LastResultsSection(props: {
-  results: LastResultItem[];
-  isLoading: boolean;
-  loggedIn: boolean;
-}) {
-  const count = props.results.length;
-  return (
-    <section id="last-results" aria-label="Last results" className="mt-3">
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
-          LAST RESULTS
-        </h2>
-        <span className="mono border border-[var(--border)] bg-[var(--surface)] px-2 py-0.5 text-[11px] font-bold text-[var(--dim)]">
-          {count} / 100 · NEWEST FIRST
-        </span>
-      </div>
-      <p className="mt-1 text-xs text-[var(--dim)]">
-        Keeps exactly the last 100 results. When result 101 arrives, the
-        oldest result is removed automatically — one by one — so this list
-        never holds more than 100.
-      </p>
-
-      {props.isLoading && count === 0 ? (
-        <p className="mt-2 border border-[var(--border)] bg-[var(--surface)] px-3 py-3 text-sm text-[var(--dim)]">
-          Loading last results…
-        </p>
-      ) : count === 0 ? (
-        <p className="mt-2 border border-[var(--border)] bg-[var(--surface)] px-3 py-3 text-sm text-[var(--dim)]">
-          No settled draws yet — the first result lands at the next 30-minute draw (09:00 AM – 09:00 PM IST). Results will appear here, newest first.
-        </p>
-      ) : (
-        <>
-          <div className="mt-2 max-h-[720px] overflow-y-auto pr-0.5">
-            <ul className="space-y-2">
-              {props.results.map((r) => (
-                <LastResultRow key={r.id} r={r} loggedIn={props.loggedIn} />
-              ))}
-            </ul>
-          </div>
-          <p className="mt-2 text-center text-[11px] text-[var(--dim)]">
-            {count === 100
-              ? "Showing the latest 100 results — the next new result will remove the oldest one at the bottom."
-              : `Showing ${count} result${count === 1 ? "" : "s"} — up to 100 are kept here.`}
-          </p>
-        </>
-      )}
-    </section>
   );
 }
 
