@@ -8,8 +8,7 @@ import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingwo
 type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
 type Wallet = ApiResponse<typeof api, "getWallet">;
-type SessionUser = NonNullable<ApiResponse<typeof api, "getSession">["user"]>;
-export type { SessionUser };
+export type SessionUser = NonNullable<ApiResponse<typeof api, "getSession">["user"]>;
 
 export const TOKEN_KEY = "ng-unified-token";
 // Last live-draws snapshot, for a fast first paint: the board renders
@@ -37,7 +36,7 @@ function readCachedState(): { data: State; at: number } | null {
 // Device-level "this browser has signed up before" flag. It only chooses
 // which popup (signup vs login) is shown first — it is NOT a login: every
 // visit still requires the login/signup popup after the Terms popup.
-const VISITED_KEY = "ng-unified-visited";
+export const VISITED_KEY = "ng-unified-visited";
 export const BET = 11;
 const WIN_MULT = 2; // a win pays 2× the stake per winning entry (₹22 per ₹11 entry)
 const GAME_NAMES: Record<string, string> = {
@@ -178,7 +177,7 @@ function drawNoOf(drawAtMs: number): number | null {
   return (mins - 9 * 60) / 30 + 1;
 }
 
-type Tab = "dashboard" | "wallet" | "notifications" | "profile";
+type Tab = "dashboard" | "wallet" | "notifications";
 
 export function PlayerApp(props: {
   // Called only when the login flow completes the admin branch of the
@@ -228,7 +227,6 @@ export function PlayerApp(props: {
   const [authReturnToAccount, setAuthReturnToAccount] = useState(
     () => !!props.startOnAccount,
   );
-  const [resetOpen, setResetOpen] = useState(false);
   // Guest browsing: the login/signup popup is optional — a guest can
   // close it ("Back to game") and browse the board without logging in;
   // login is only required to play or pay. authOpen drives the popup;
@@ -276,9 +274,9 @@ export function PlayerApp(props: {
   // While a restored token is still being validated, wait — do not
   // flash the login popup at a player whose session is about to
   // restore itself. Only auto-open (and pick the mode) while the popup
-  // is NOT already open: an explicit openAuth() — e.g. USER LOGIN —
-  // must keep the mode it asked for. Without this guard the effect
-  // re-ran when openAuth cleared authDismissed and overwrote the
+  // is NOT already open: an explicit openAuth() — e.g. a board login
+  // prompt — must keep the mode it asked for. Without this guard the
+  // effect re-ran when openAuth cleared authDismissed and overwrote the
   // requested "login" mode with the first-visit "signup" mode.
   useEffect(() => {
     if (!authOpen && termsAccepted && !user && !authDismissed && !(token && session.isPending)) {
@@ -603,18 +601,13 @@ export function PlayerApp(props: {
           onResultChart={() => { window.location.href = "/result-chart"; }}
           // MY ACCOUNT opens the account page in the SAME tab (/my-account):
           // logged in, it shows the account; a guest gets the login
-          // window there. The in-page account view stays for the other
-          // entry points (USER LOGIN while logged in, login landing).
+          // window there. The in-page account view stays for the login
+          // landing on /my-account.
           onMyAccount={() => { window.location.href = "/my-account"; }}
-          onUserLogin={() => {
-            if (user) {
-              // The profile tab lives on the My Account page now.
-              setTab("profile");
-              setAccountOpen(true);
-            } else {
-              openAuth("login");
-            }
-          }}
+          // PROFILE opens the profile page in the SAME tab (/profile):
+          // the Profile section moved out of My Account, so this button
+          // no longer opens the in-page account view.
+          onProfile={() => { window.location.href = "/profile"; }}
           onAbout={() => { window.location.href = "/about"; }}
           onApp={() =>
             setResultFlash("📱 Ending World Android App — coming soon.")
@@ -709,7 +702,6 @@ export function PlayerApp(props: {
                   ["dashboard", "Dashboard"],
                   ["wallet", "Wallet"],
                   ["notifications", "Notifications"],
-                  ["profile", "Profile"],
                 ] as [Tab, string][]
               ).map(([key, label]) => (
                 <button
@@ -750,15 +742,6 @@ export function PlayerApp(props: {
             {tab === "notifications" && token && (
               <NotificationsPanel token={token} />
             )}
-
-            {tab === "profile" && token && (
-              <ProfilePanel
-                token={token}
-                user={user}
-                onResetPassword={() => setResetOpen(true)}
-                onLogout={() => logout.mutate()}
-              />
-            )}
           </>
           </div>
         </div>
@@ -786,7 +769,7 @@ export function PlayerApp(props: {
           Optional: a guest can close it and browse the board.
           Renders on an EXPLICIT openAuth() request even before Terms
           were accepted: a guest who pressed "Back" on the Terms popup
-          and then taps USER LOGIN (or Scan QR / a board login prompt)
+          and then taps a board login prompt (or Scan QR)
           must get the login window, not a dead button. The automatic
           first-visit popup below still requires Terms accepted. */}
       {!user && authOpen && (
@@ -810,13 +793,6 @@ export function PlayerApp(props: {
         />
       )}
 
-      {/* Password reset opened from the Profile tab. */}
-      {resetOpen && user && (
-        <ResetPasswordModal
-          initialPhone={user.phone}
-          onClose={() => setResetOpen(false)}
-        />
-      )}
     </div>
   );
 }
@@ -886,7 +862,7 @@ function TermsModal(props: { onAccept: () => void; onBack: () => void }) {
 }
 
 
-function AuthModal(props: {
+export function AuthModal(props: {
   initialMode: "signup" | "login";
   onLoggedIn: (token: string, user: SessionUser) => void;
   onAdminUnlocked: (token: string) => void;
@@ -2399,7 +2375,7 @@ function NotificationsPanel({ token }: { token: string }) {
   );
 }
 
-function ProfilePanel(props: {
+export function ProfilePanel(props: {
   token: string;
   user: SessionUser;
   onResetPassword: () => void;
@@ -2884,13 +2860,14 @@ function LoginBar(props: {
 
 
 // Preview footer nav — the four orange buttons + the Android app badge.
-// Exported: the standalone /about and /result-chart pages render the
-// SAME nav, so MY ACCOUNT (and the other buttons) work there exactly
-// as on the dashboard — same-tab navigation via window.location.href.
+// Exported: the standalone /about, /result-chart and /profile pages
+// render the SAME nav, so MY ACCOUNT (and the other buttons) work there
+// exactly as on the dashboard — same-tab navigation via
+// window.location.href.
 export function FooterNav(props: {
   onResultChart: () => void;
   onMyAccount: () => void;
-  onUserLogin: () => void;
+  onProfile: () => void;
   onAbout: () => void;
   onApp: () => void;
 }) {
@@ -2902,8 +2879,8 @@ export function FooterNav(props: {
       <button className="btn-nav" type="button" onClick={props.onMyAccount}>
         MY ACCOUNT
       </button>
-      <button className="btn-nav" type="button" onClick={props.onUserLogin}>
-        USER LOGIN
+      <button className="btn-nav" type="button" onClick={props.onProfile}>
+        Profile
       </button>
       <button className="btn-nav" type="button" onClick={props.onAbout}>
         ABOUT

@@ -1,20 +1,20 @@
 // About — standalone page, opened in the SAME tab from the dashboard's
 // ABOUT button (route /about, guest-viewable, no login). This used to
 // be the About tab inside My Account; it moved out so the account page
-// keeps only Dashboard / Wallet / Notifications / Profile. The content
+// keeps only Dashboard / Wallet / Notifications. The content
 // is the public informational sections only: about text, how to play,
 // and rules. The Account & password block was removed from here (the
 // user asked for it out) — password reset stays reachable from the
 // login popup ("Forgot password? Reset password"), and name/UPI edits
-// stay in the Profile section of My Account. The page needs no session
+// stay in the Profile section (/profile). The page needs no session
 // at all now, so it makes no API calls. Vercel rewrites /about to
 // index.html so the SPA boots here.
 //
 // The page renders the SAME footer nav as the dashboard (FooterNav),
 // so MY ACCOUNT works here exactly like RESULT CHART: same-tab
-// navigation via window.location.href. There is no login dialog on this page, so USER LOGIN
-// opens /my-account in a new tab — a guest lands on the login window
-// there, a logged-in player on the account page. The nav sits in a
+// navigation via window.location.href. PROFILE opens /profile in the
+// same tab — a guest lands on the login window there, a logged-in
+// player on the Profile section. The nav sits in a
 // .player-root wrapper so it looks identical to the dashboard's nav
 // (deep-blue strip, orange buttons with dark text).
 import { useEffect, useState } from "react";
@@ -92,7 +92,7 @@ export function AboutPage() {
         <FooterNav
           onResultChart={() => { window.location.href = "/result-chart"; }}
           onMyAccount={() => { window.location.href = "/my-account"; }}
-          onUserLogin={() => window.open("/my-account", "_blank", "noopener")}
+          onProfile={() => { window.location.href = "/profile"; }}
           onAbout={() => { window.location.href = "/about"; }}
           onApp={() => setAppNote("📱 Ending World Android App — coming soon.")}
         />
