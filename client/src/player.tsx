@@ -9,8 +9,9 @@ type State = ApiResponse<typeof api, "getState">;
 type RoundSummary = State["history"][number];
 type Wallet = ApiResponse<typeof api, "getWallet">;
 type SessionUser = NonNullable<ApiResponse<typeof api, "getSession">["user"]>;
+export type { SessionUser };
 
-const TOKEN_KEY = "ng-unified-token";
+export const TOKEN_KEY = "ng-unified-token";
 // Last live-draws snapshot, for a fast first paint: the board renders
 // from this the moment the page opens (stale-while-revalidate) instead
 // of sitting on "Loading live draws…" while the first getState returns.
@@ -37,7 +38,7 @@ function readCachedState(): { data: State; at: number } | null {
 // which popup (signup vs login) is shown first — it is NOT a login: every
 // visit still requires the login/signup popup after the Terms popup.
 const VISITED_KEY = "ng-unified-visited";
-const BET = 11;
+export const BET = 11;
 const WIN_MULT = 2; // a win pays 2× the stake per winning entry (₹22 per ₹11 entry)
 const GAME_NAMES: Record<string, string> = {
   sangam: "7 SANGAM",
@@ -92,7 +93,7 @@ function normalizePlayerState(raw: unknown): State | undefined {
   } as State;
 }
 
-function inr(n: number): string {
+export function inr(n: number): string {
   return `₹${n.toLocaleString("en-IN")}`;
 }
 
@@ -177,7 +178,7 @@ function drawNoOf(drawAtMs: number): number | null {
   return (mins - 9 * 60) / 30 + 1;
 }
 
-type Tab = "dashboard" | "wallet" | "notifications" | "profile" | "about";
+type Tab = "dashboard" | "wallet" | "notifications" | "profile";
 
 export function PlayerApp(props: {
   // Called only when the login flow completes the admin branch of the
@@ -237,7 +238,6 @@ export function PlayerApp(props: {
     hasVisited ? "login" : "signup",
   );
   const [authDismissed, setAuthDismissed] = useState(false);
-  const [howToOpen, setHowToOpen] = useState(false);
   const [resultBoard, setResultBoard] = useState<{
     drawId: string;
     results: { game: string; name: string; finalDigit: number }[];
@@ -488,7 +488,7 @@ export function PlayerApp(props: {
           rendered at half scale with CSS `zoom` (see theme.css) so the
           view matches Play India: most of the complete desktop board
           in frame, scroll right/left a short way for the rest. The
-          overlays below (Terms, login, result board, how-to, password
+          overlays below (Terms, login, result board, password
           reset) stay OUTSIDE .player-zoom on purpose — they must stay
           phone-sized, and a zoomed ancestor would shrink them and
           break their fixed positioning. */}
@@ -615,7 +615,7 @@ export function PlayerApp(props: {
               openAuth("login");
             }
           }}
-          onHowToPlay={() => setHowToOpen(true)}
+          onAbout={() => window.open("/about", "_blank", "noopener")}
           onApp={() =>
             setResultFlash("📱 Ending World Android App — coming soon.")
           }
@@ -693,7 +693,7 @@ export function PlayerApp(props: {
             {/* Parts / tabs */}
             <nav
               aria-label="Sections"
-              className="mt-3 grid grid-cols-[1.05fr_0.75fr_1.45fr_0.85fr_0.75fr] border border-[var(--border)] bg-[var(--surface)]"
+              className="mt-3 grid grid-cols-[1.05fr_0.75fr_1.45fr_0.85fr] border border-[var(--border)] bg-[var(--surface)]"
             >
               {(
                 [
@@ -701,7 +701,6 @@ export function PlayerApp(props: {
                   ["wallet", "Wallet"],
                   ["notifications", "Notifications"],
                   ["profile", "Profile"],
-                  ["about", "About"],
                 ] as [Tab, string][]
               ).map(([key, label]) => (
                 <button
@@ -756,13 +755,6 @@ export function PlayerApp(props: {
                 onLogout={() => logout.mutate()}
               />
             )}
-
-            {tab === "about" && (
-              <AboutPanel
-                user={user}
-                onResetPassword={() => setResetOpen(true)}
-              />
-            )}
           </>
           </div>
         </div>
@@ -814,10 +806,8 @@ export function PlayerApp(props: {
         />
       )}
 
-      {/* How to play. */}
-      {howToOpen && <HowToPlayModal onClose={() => setHowToOpen(false)} />}
-
-      {/* Password reset opened from the About page. */}
+      {/* Password reset opened from the Profile tab (and from the
+          standalone About page, which renders its own copy). */}
       {resetOpen && user && (
         <ResetPasswordModal
           initialPhone={user.phone}
@@ -1782,7 +1772,7 @@ function ResetPasswordFlow(props: {
   );
 }
 
-function ResetPasswordModal(props: {
+export function ResetPasswordModal(props: {
   initialPhone: string;
   onClose: () => void;
 }) {
@@ -1859,92 +1849,6 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
         your latest statement entries in Wallet.
       </p>
     </section>
-  );
-}
-
-function AboutPanel(props: {
-  user: SessionUser;
-  onResetPassword: () => void;
-}) {
-  return (
-    <div className="mt-3 space-y-3">
-      <section
-        aria-label="About the game"
-        className="border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
-      >
-        <h2 className="text-base font-bold">About Number Game 0–9</h2>
-        <p className="mt-1 text-sm text-[var(--dim)]">
-          Number Game 0–9 is a numbers game with three games — 7 SANGAM,
-          7 CHETAK and 7 SUPER. Every draw, players buy entries on digits
-          from 0 to 9 in any game. When the draw closes, one winning digit
-          is declared in each game. Every entry on the winning digit is
-          paid back at 2× your stake per winning entry into the player's Winning Amount.
-        </p>
-      </section>
-
-      <section
-        aria-label="How to play"
-        className="border border-[var(--border)] bg-[var(--surface)] px-4 py-4 text-sm text-[var(--dim)]"
-      >
-        <h2 className="font-bold text-[var(--text)]">How to play</h2>
-        <ol className="mt-1 list-decimal space-y-1 pl-5">
-          <li>Receive money into your Deposit Amount by QR transfer — share your receive QR in Wallet and have another player scan it to send you money.</li>
-          <li>
-            On the Dashboard, type how many slots you want on each digit
-            in the digit boxes, then press BUY for that game — each slot
-            costs ₹11, and the total is taken from your account at once.
-          </li>
-          <li>Draws happen every 30 minutes, 09:00 AM – 09:00 PM IST. Betting closes before each draw, and the result shows for 3 minutes after the draw.</li>
-          <li>If your digit wins, 2× your stake per winning entry lands in your Winning Amount instantly — a ₹11 entry pays ₹22.</li>
-          <li>Claim your Winning Amount to your UPI ID from Wallet — claims open above ₹150, up to your claim limit in 12 hours (5 by default — the exact limit for your account is shown in Wallet).</li>
-        </ol>
-      </section>
-
-      <section
-        aria-label="Game rules"
-        className="border border-[var(--border)] bg-[var(--surface)] px-4 py-4 text-sm text-[var(--dim)]"
-      >
-        <h2 className="font-bold text-[var(--text)]">Rules</h2>
-        <ul className="mt-1 list-disc space-y-1 pl-5">
-          <li>Each draw: 25 minutes of betting, then betting locks, then the result shows for 3 minutes. Draws run 09:00 AM – 09:00 PM IST only.</li>
-          <li>One entry costs {inr(BET)}. Stakes are taken from your Deposit Amount first, then from your Winning Amount. You can buy entries on as many digits as you like, more than once.</li>
-          <li>Every draw declares one winning digit per game.</li>
-          <li>Every entry on the winning digit gets 2× its stake back into your Winning Amount, instantly. Losing stakes are lost — they were already taken when you pressed BUY.</li>
-          <li>Your money is split in two: Deposit Amount (from QR transfers — playable, but never withdrawable, no matter how large) and Winning Amount (from wins — the only money you can claim).</li>
-          <li>Claims: your Winning Amount must be more than ₹150, and you can claim at most 5 times in any 12 hours.</li>
-          <li>Crowd entries also play each draw, so the counts are a real contest even when you play alone.</li>
-        </ul>
-      </section>
-
-      <section
-        aria-label="Account and password"
-        className="border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
-      >
-        <h2 className="text-base font-bold">Account &amp; password</h2>
-        <p className="mono mt-1 text-sm text-[var(--dim)]">
-          {props.user.phone}
-          {props.user.name ? ` · ${props.user.name}` : ""}
-          {props.user.upiId ? ` · ${props.user.upiId}` : ""}
-        </p>
-        <p className="mt-1 text-sm text-[var(--dim)]">
-          {props.user.hasPassword
-            ? "You have a password set. You can log in with OTP or with your password."
-            : "You don't have a password set yet. Resetting below lets you set one — verify with the OTP."}
-        </p>
-        <button
-          type="button"
-          onClick={props.onResetPassword}
-          className="mt-3 w-full border border-[var(--accent)] px-3 py-2 font-bold text-[var(--accent)]"
-        >
-          Reset password
-        </button>
-        <p className="mt-2 text-xs text-[var(--dim)]">
-          Password reset is also available from the login popup — tap
-          "Forgot password? Reset password" there. Name and UPI ID can be
-          edited in the Profile section.
-        </p>
-      </section>
-    </div>
   );
 }
 
@@ -2965,7 +2869,7 @@ function FooterNav(props: {
   onResultChart: () => void;
   onMyAccount: () => void;
   onUserLogin: () => void;
-  onHowToPlay: () => void;
+  onAbout: () => void;
   onApp: () => void;
 }) {
   return (
@@ -2979,8 +2883,8 @@ function FooterNav(props: {
       <button className="btn-nav" type="button" onClick={props.onUserLogin}>
         USER LOGIN
       </button>
-      <button className="btn-nav" type="button" onClick={props.onHowToPlay}>
-        HOW TO PLAY
+      <button className="btn-nav" type="button" onClick={props.onAbout}>
+        ABOUT
       </button>
       <button
         className="appbadge"
@@ -3082,50 +2986,3 @@ function ResultBoardOverlay(props: {
     </div>
   );
 }
-
-
-// Preview Result Chart — today, Draw Time × the three games, latest
-// highlighted. Groups the per-game results by draw slot.
-function HowToPlayModal(props: { onClose: () => void }) {
-  return (
-    <ModalShell label="HOW TO PLAY" onClose={props.onClose}>
-      <p>
-        Draws run <b>every 30 minutes, 9:00 AM to 9:00 PM</b> — 25 draws a
-        day. Betting for the first 9:00 AM draw opens at 8:33 AM, and
-        betting closes before each draw. Three games — 7 SANGAM,
-        7 CHETAK and 7 SUPER — each with its own result.
-      </p>
-      <ul>
-        <li>Browse free as guest — login only to play &amp; pay.</li>
-        <li>
-          Type how many slots you want in each digit box <b>0–9</b>, then
-          press <b>BUY</b> for that game. Each slot is ₹11.
-        </li>
-        <li>
-          Add money to your Deposit Amount only by <b>QR transfer</b> —
-          share your receive QR (Wallet tab, or the QR section on the dashboard) and have another player scan it to send you money, or scan another player&apos;s QR to send them money.
-        </li>
-        <li>
-          If your digit wins, you get <b>2× your stake
-          per winning entry</b>, credited to Winning Amount.
-        </li>
-        <li>
-          Watch <b>Time To Draw</b> — at zero, the Result Board opens and
-          digits spin then settle.
-        </li>
-        <li>
-          Open <b>RESULT CHART</b> any time for every result declared today.
-        </li>
-      </ul>
-      <p>Players must be above 18. Play is not available in states where lotteries are banned.</p>
-      <button
-        type="button"
-        onClick={props.onClose}
-        className="btn-modal"
-      >
-        Close
-      </button>
-    </ModalShell>
-  );
-}
-
