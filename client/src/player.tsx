@@ -1892,7 +1892,7 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
         ))}
       </div>
       <p className="mt-2 text-xs text-[var(--dim)]">
-        Recent-round stats cover the rounds listed below; wallet totals cover
+        Recent-round stats cover the recent rounds you played; wallet totals cover
         your latest statement entries in Wallet.
       </p>
     </section>
