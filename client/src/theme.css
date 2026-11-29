@@ -39,7 +39,7 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    wrapping to two lines at 360px ("ENDING" / "WORLD", colliding with the
    wheel and chips). Now every element scales with the viewport and the
    brand never wraps, so the banner is the same composition everywhere.
-   The banner is tall enough (230–310px) that the roulette wheel and the
+   The banner is tall enough (340–470px) that the roulette wheel and the
    chips sit in a band BELOW the title at every width: the wheel's top
    edge clears the brand's bottom edge with room to spare, so no wheel
    segment or number can ever show through the letters. The wheel was
@@ -47,20 +47,36 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    like the user's reference photo) and the banner grew with it
    (210–280px -> 250–340px) so the title clearance did not shrink. The
    wheel is raised (translate 45%, not 58%) so its gold centre, not
-   just the pocket arc, shows above the banner's bottom edge. */
-.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(250px,40vw,340px);overflow:hidden}
-/* The arch (card suits + two red dice) used to hang ABOVE the banner:
-   top:clamp(-30px,-3vw,-24px) with .banner{overflow:hidden}, so the
-   arch's top was sliced off — the suit glyphs were cut in half at the
-   banner's top edge and the dice crowded the edge with only ~4-10px of
-   clearance, reading as "dice cut off at the top" (user screenshot
-   2026-11-29). The arch now sits fully INSIDE the banner with clear
-   space above the suits/dice at every width; the wheel is bottom-anchored
-   and still needs overflow:hidden, so the arch must not rely on it. */
-.arch{position:absolute;left:50%;top:clamp(4px,0.8vw,8px);transform:translateX(-50%);width:clamp(200px,30vw,290px);height:clamp(80px,12vw,108px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:150px 150px 0 0;display:flex;flex-direction:column;align-items:center;padding-top:clamp(6px,1.2vw,10px);z-index:3;border:2px solid rgba(255,217,77,.35);border-bottom:none}
-.arch svg{width:clamp(72px,13vw,104px);height:auto}
-.suits{display:flex;gap:clamp(8px,1.6vw,14px);font-size:clamp(20px,3.4vw,28px);line-height:1}.suits .r{color:#f87171}.suits .k{color:#fff}
-.brand{position:absolute;left:0;right:0;top:clamp(54px,9vw,72px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(30px,8.4vw,72px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
+   just the pocket arc, shows above the banner's bottom edge.
+   The top was rebuilt 2026-11-29 to the user's reference image: a gold
+   field at the very top of the banner, and a navy semicircular dome
+   rising out of the navy banner into the gold field, holding the four
+   card suits around two big 3D red dice. The banner grew again
+   (250–340px -> 340–470px) so the dome, the title and the wheel all
+   keep clear space between them. */
+.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(340px,56vw,470px);overflow:hidden}
+/* Gold field at the very top of the banner (reference image): the dome
+   below rises out of the navy banner into this band. */
+.banner-gold{position:absolute;top:0;left:0;right:0;height:clamp(48px,8vw,84px);background:linear-gradient(180deg,#ffe98a 0%,#f5c542 55%,#d99a06 100%);z-index:0}
+/* The dome (card suits + two big 3D dice) is a navy semicircle rising
+   from the navy banner into the gold field above, exactly like the
+   reference image. It used to be a small pill fully inside the banner
+   (top:clamp(4px,0.8vw,8px)) — the suits were sliced in half at the
+   banner's top edge before that fix, and the dice were flat squares.
+   Now the dome is centred on the banner's top edge: its top sits in
+   the gold band with clear space above it, its bottom edge is well
+   above the brand, and the suits sit around the dice inside it. The
+   banner still needs overflow:hidden for the bottom-anchored wheel,
+   so the dome must be fully inside the banner — it is, at every
+   width (measured, not assumed). */
+.arch{position:absolute;left:50%;top:clamp(6px,1vw,10px);transform:translateX(-50%);width:clamp(280px,46vw,440px);height:clamp(120px,18vw,170px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:50% 50% 0 0/100% 100% 0 0;z-index:3;border:3px solid rgba(255,217,77,.9);border-bottom:none}
+.arch svg{position:absolute;left:50%;bottom:clamp(4px,1vw,10px);transform:translateX(-50%);width:clamp(120px,22vw,170px);height:auto}
+.arch .suit{position:absolute;font-size:clamp(20px,3.4vw,30px);line-height:1;z-index:4}
+.arch .s-diamond{left:7%;top:52%;color:#f87171}
+.arch .s-spade{left:24%;top:10%;color:#fff}
+.arch .s-heart{right:24%;top:8%;color:#f87171}
+.arch .s-club{right:7%;top:52%;color:#fff}
+.brand{position:absolute;left:0;right:0;top:clamp(150px,22vw,210px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(30px,8.4vw,72px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
 .wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,45%);width:clamp(170px,26vw,240px);height:auto;z-index:1;opacity:.95}
 .chips{position:absolute;bottom:clamp(4px,1vw,8px);z-index:2;display:flex;align-items:flex-end}.chips.left{left:12px}.chips.right{right:12px}.chips svg{width:clamp(28px,5vw,52px);height:auto;margin-left:clamp(-16px,-1.6vw,-10px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
 /* The banner tagline "7 SANGAM • 7 CHETAK • 7 SUPER" was removed

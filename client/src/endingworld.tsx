@@ -1,9 +1,10 @@
 // ENDING WORLD banner + info strip — the regenerated preview's exact
-// layout (gold radial body, navy banner with card-suit arch, two red
-// dice, roulette wheel, poker chips, gradient ENDING WORLD title
-// (no banner tagline — removed 2026-11-29 at the user's request),
-// and the four live info boxes). Presentation only: every
-// value underneath is live server data passed in as props.
+// layout (gold radial body, navy banner with a gold field at the top
+// and a navy semicircular dome rising into it holding the card suits
+// and two big 3D red dice, roulette wheel, poker chips, gradient
+// ENDING WORLD title (no banner tagline — removed 2026-11-29 at the
+// user's request), and the four live info boxes). Presentation only:
+// every value underneath is live server data passed in as props.
 // The approved spinning poker-table login animation is unchanged.
 import type { CSSProperties } from "react";
 
@@ -108,24 +109,78 @@ function ChipDefs() {
   );
 }
 
+type Pip = [number, number];
+
+// One die drawn as a 3D isometric cube: light-red top face, mid-red
+// left face, dark-red right face, white pips on each visible face —
+// like the big 3D dice in the user's reference image (was two flat
+// rounded squares).
+function DieCube({
+  transform,
+  top,
+  left,
+  right,
+}: {
+  transform: string;
+  top: Pip[];
+  left: Pip[];
+  right: Pip[];
+}) {
+  return (
+    <g transform={transform}>
+      <polygon points="32,2 62,17 32,32 2,17" fill="#f87171" stroke="#7f1d1d" strokeWidth="1.5" />
+      <polygon points="2,17 32,32 32,62 2,47" fill="#dc2626" stroke="#7f1d1d" strokeWidth="1.5" />
+      <polygon points="62,17 32,32 32,62 62,47" fill="#b91c1c" stroke="#7f1d1d" strokeWidth="1.5" />
+      {top.map(([cx, cy], i) => (
+        <circle key={`t${i}`} cx={cx} cy={cy} r="3.4" fill="#fff" />
+      ))}
+      {left.map(([cx, cy], i) => (
+        <circle key={`l${i}`} cx={cx} cy={cy} r="3.4" fill="#fff" />
+      ))}
+      {right.map(([cx, cy], i) => (
+        <circle key={`r${i}`} cx={cx} cy={cy} r="3.4" fill="#fff" />
+      ))}
+    </g>
+  );
+}
+
 function Dice() {
   // overflow:visible so the rotated die corners (which extend ~1px past
   // the viewBox) are never clipped by the SVG viewport itself.
   return (
-    <svg width="104" height="52" viewBox="0 0 104 52" style={{ overflow: "visible" }}>
-      <g transform="rotate(-10 26 26)">
-        <rect x="3" y="3" width="46" height="46" rx="8" fill="#d92323" stroke="#8f1010" strokeWidth="2" />
-        <circle cx="15" cy="15" r="5" fill="#fff" />
-        <circle cx="37" cy="15" r="5" fill="#fff" />
-        <circle cx="26" cy="26" r="5" fill="#fff" />
-        <circle cx="15" cy="37" r="5" fill="#fff" />
-        <circle cx="37" cy="37" r="5" fill="#fff" />
-      </g>
-      <g transform="rotate(12 78 26)">
-        <rect x="55" y="3" width="46" height="46" rx="8" fill="#d92323" stroke="#8f1010" strokeWidth="2" />
-        <circle cx="67" cy="15" r="5" fill="#fff" />
-        <circle cx="89" cy="37" r="5" fill="#fff" />
-      </g>
+    <svg width="140" height="76" viewBox="0 0 140 76" style={{ overflow: "visible" }}>
+      <DieCube
+        transform="translate(2,2) rotate(-7 34 34)"
+        top={[
+          [32, 10],
+          [20, 17],
+          [44, 17],
+          [32, 24],
+        ]}
+        left={[
+          [14, 32],
+          [20, 47],
+        ]}
+        right={[
+          [50, 31],
+          [47, 39],
+          [44, 47],
+        ]}
+      />
+      <DieCube
+        transform="translate(72,10) rotate(6 104 42)"
+        top={[
+          [22, 12],
+          [42, 12],
+          [22, 22],
+          [42, 22],
+        ]}
+        left={[[17, 39]]}
+        right={[
+          [50, 33],
+          [44, 46],
+        ]}
+      />
     </svg>
   );
 }
@@ -145,6 +200,10 @@ export function EndingWorldBanner(props: {
     <>
       <ChipDefs />
       <div className="banner">
+        {/* Gold field at the very top of the banner, like the reference
+            image: the navy dome below rises out of the navy banner into
+            this gold band. */}
+        <div className="banner-gold" aria-hidden="true" />
         <RouletteWheel />
         <div className="chips left" aria-hidden="true">
           <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-green" /></svg>
@@ -157,13 +216,14 @@ export function EndingWorldBanner(props: {
           <svg width="70" height="70" viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
           <svg width="78" height="78" viewBox="0 0 70 70"><use href="#chip-red" /></svg>
         </div>
+        {/* Navy semicircular dome rising from the banner into the gold
+            field above, like the reference image: the four suits are
+            arranged around the two big 3D dice inside the dome. */}
         <div className="arch" aria-hidden="true">
-          <div className="suits">
-            <span className="r">&#9830;</span>
-            <span className="k">&#9824;</span>
-            <span className="r">&#9829;</span>
-            <span className="k">&#9827;</span>
-          </div>
+          <span className="suit s-diamond">&#9830;</span>
+          <span className="suit s-spade">&#9824;</span>
+          <span className="suit s-heart">&#9829;</span>
+          <span className="suit s-club">&#9827;</span>
           <Dice />
         </div>
         <div className="brand">ENDING WORLD</div>
