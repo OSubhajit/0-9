@@ -691,3 +691,12 @@ button.rc-picker-title{cursor:pointer}
   .player-root .btn-nav { font-size: 19px; padding: 12px 4px; }
   .player-root .board-head { font-size: 19px; }
 }
+
+/* Standalone pages (/about, /result-chart) render the same footer nav
+   WITHOUT the .player-zoom half-scale wrapper, so the frozen 19px nav
+   buttons above would overflow their ~85px slots on a phone and the
+   labels would clip/overlap. Restore the fluid sizing here so the
+   same nav fits a real phone width. Colours stay the dashboard's
+   (deep-blue strip, orange buttons, dark text). */
+.chart-page .player-root .btn-nav { font-size: clamp(12px, 2.6vw, 19px); }
+.chart-page .player-root .footnav { gap: clamp(6px, 1.2vw, 12px); padding: clamp(12px, 2vw, 16px) clamp(8px, 1.6vw, 14px) clamp(14px, 2.4vw, 20px); }
