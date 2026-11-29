@@ -77,8 +77,10 @@ function ChipDefs() {
 }
 
 function Dice() {
+  // overflow:visible so the rotated die corners (which extend ~1px past
+  // the viewBox) are never clipped by the SVG viewport itself.
   return (
-    <svg width="104" height="52" viewBox="0 0 104 52">
+    <svg width="104" height="52" viewBox="0 0 104 52" style={{ overflow: "visible" }}>
       <g transform="rotate(-10 26 26)">
         <rect x="3" y="3" width="46" height="46" rx="8" fill="#d92323" stroke="#8f1010" strokeWidth="2" />
         <circle cx="15" cy="15" r="5" fill="#fff" />

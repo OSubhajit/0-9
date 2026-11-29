@@ -44,7 +44,15 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    edge clears the brand's bottom edge with room to spare, so no wheel
    segment or number can ever show through the letters. */
 .banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(210px,32vw,280px);overflow:hidden}
-.arch{position:absolute;left:50%;top:clamp(-30px,-3vw,-24px);transform:translateX(-50%);width:clamp(200px,30vw,290px);height:clamp(84px,12.5vw,112px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:150px 150px 0 0;display:flex;flex-direction:column;align-items:center;padding-top:clamp(6px,1.2vw,10px);z-index:3;border:2px solid rgba(255,217,77,.35);border-bottom:none}
+/* The arch (card suits + two red dice) used to hang ABOVE the banner:
+   top:clamp(-30px,-3vw,-24px) with .banner{overflow:hidden}, so the
+   arch's top was sliced off — the suit glyphs were cut in half at the
+   banner's top edge and the dice crowded the edge with only ~4-10px of
+   clearance, reading as "dice cut off at the top" (user screenshot
+   2026-11-29). The arch now sits fully INSIDE the banner with clear
+   space above the suits/dice at every width; the wheel is bottom-anchored
+   and still needs overflow:hidden, so the arch must not rely on it. */
+.arch{position:absolute;left:50%;top:clamp(4px,0.8vw,8px);transform:translateX(-50%);width:clamp(200px,30vw,290px);height:clamp(80px,12vw,108px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:150px 150px 0 0;display:flex;flex-direction:column;align-items:center;padding-top:clamp(6px,1.2vw,10px);z-index:3;border:2px solid rgba(255,217,77,.35);border-bottom:none}
 .arch svg{width:clamp(72px,13vw,104px);height:auto}
 .suits{display:flex;gap:clamp(8px,1.6vw,14px);font-size:clamp(20px,3.4vw,28px);line-height:1}.suits .r{color:#f87171}.suits .k{color:#fff}
 .brand{position:absolute;left:0;right:0;top:clamp(54px,9vw,72px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(30px,8.4vw,72px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
