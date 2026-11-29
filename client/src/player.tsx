@@ -495,6 +495,16 @@ export function PlayerApp(props: {
 
   return (
     <div className="player-root">
+      {/* The page content (board / account view / legal line) is ONE
+          fixed-width group inside .player-zoom. On phones the group is
+          rendered at half scale with CSS `zoom` (see theme.css) so the
+          view matches Play India: most of the complete desktop board
+          in frame, scroll right/left a short way for the rest. The
+          overlays below (Terms, login, result board, how-to, password
+          reset) stay OUTSIDE .player-zoom on purpose — they must stay
+          phone-sized, and a zoomed ancestor would shrink them and
+          break their fixed positioning. */}
+      <div className="player-zoom">
       {/* Preview board: banner + info strip + game grid + teal login bar
           + action strip + QR + footer nav. Hidden while the separate
           My Account page is open. */}
@@ -819,6 +829,7 @@ export function PlayerApp(props: {
         <br />
         © Ending World. All rights reserved.
       </p>
+      </div>{/* .player-zoom — page content ends here; overlays below stay unzoomed. */}
 
 
       {/* 1) Terms popup — first thing on every visit. */}
