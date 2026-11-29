@@ -425,15 +425,6 @@ export function PlayerApp(props: {
     if (res.length > 0 && data?.drawId)
       setResultBoard({ drawId: data.drawId, results: res });
   };
-  // Settled draw times (drawAt = startsAt + 27 min) for the schedule grid.
-  // Primary source: the server's declaredDrawAts — every draw declared
-  // today, no history cap, no login requirement. Fallback (older
-  // backends): the capped history / last-100 results.
-  const declaredDrawAts = data?.declaredDrawAts ?? [];
-  const settledStarts = [
-    ...(lastResults.data?.results ?? []),
-    ...(data?.history ?? []),
-  ].map((r) => r.startsAt + 27 * 60 * 1000);
   const allMyEntries = (data?.games ?? []).flatMap((g) =>
     g.myEntries.map((m) => ({ ...m, game: g.game, name: g.name })),
   );
@@ -570,12 +561,6 @@ export function PlayerApp(props: {
           }
         />
       </main>
-
-      <DaySchedule
-        declaredDrawAts={declaredDrawAts}
-        settledStarts={settledStarts}
-        nowMs={serverNow}
-      />
 
       {user && (
         <div className="board" aria-label="Your account">
@@ -3326,100 +3311,3 @@ function HowToPlayModal(props: { onClose: () => void }) {
   );
 }
 
-// Full-day draw schedule — the preview's 25-slot grid (9:00 AM–9:00 PM,
-// every 30 mins). A slot is marked DECLARED only when a real settled
-// round exists for it; NEXT is the next slot after now (IST). Primary
-// source is the server's declaredDrawAts (every declared draw today);
-// settledStarts (capped history) is only a fallback for older backends.
-// After the last draw (past 9 PM) every slot is DECLARED and the next
-// draw is tomorrow 9:00 AM — no slot is highlighted NEXT then.
-function DaySchedule(props: {
-  declaredDrawAts: number[];
-  settledStarts: number[];
-  nowMs: number;
-}) {
-  const now = istParts(props.nowMs);
-  const nowMin = now.h * 60 + now.mi;
-  const slots: number[] = [];
-  for (let m = 9 * 60; m <= 21 * 60; m += 30) slots.push(m);
-  let nextIdx = -1;
-  for (let i = 0; i < slots.length; i++) {
-    if ((slots[i] ?? 0) > nowMin) {
-      nextIdx = i;
-      break;
-    }
-  }
-  if (nowMin < 9 * 60) nextIdx = 0;
-  const declared = (slotMin: number) => {
-    if (props.declaredDrawAts.length > 0) {
-      return props.declaredDrawAts.some((ms) => {
-        const p = istParts(ms);
-        return (
-          p.y === now.y &&
-          p.mo === now.mo &&
-          p.d === now.d &&
-          p.h * 60 + p.mi === slotMin
-        );
-      });
-    }
-    return props.settledStarts.some((ms) => {
-      const p = istParts(ms);
-      return (
-        p.y === now.y &&
-        p.mo === now.mo &&
-        p.d === now.d &&
-        p.h * 60 + p.mi === slotMin
-      );
-    });
-  };
-  const allDone = slots.every((m) => declared(m));
-  return (
-    <div className="board">
-      <section className="section" aria-label="Full day draw schedule">
-        <h2>Today&apos;s Full Schedule — Every 30 Minutes, 9:00 AM to 9:00 PM</h2>
-        <p className="lead">
-          First draw <b>9:00 AM</b> — betting for it opens at <b>8:33 AM</b> —
-          last draw <b>9:00 PM</b>, one draw every <b>30 minutes</b> —{" "}
-          <b>25 draws per day</b>. No draws before 9 AM or after 9 PM.
-          {allDone
-            ? " All 25 draws are declared — next draw tomorrow 9:00 AM."
-            : " Highlighted slot is the next draw; green slots are already declared."}
-        </p>
-        <div className="sched-grid">
-          {slots.map((mins, idx) => {
-            const isDone = declared(mins);
-            const cls = isDone
-              ? "slot done"
-              : idx === nextIdx
-                ? "slot next"
-                : "slot upcoming";
-            const st = isDone ? "DECLARED" : idx === nextIdx ? "NEXT DRAW" : "UPCOMING";
-            return (
-              <div key={mins} className={cls}>
-                <div className="t">{fmt12(Math.floor(mins / 60), mins % 60)}</div>
-                <div className="n">DRAW #{idx + 1} • 3 GAMES</div>
-                <span className="st">{st}</span>
-              </div>
-            );
-          })}
-        </div>
-        <div
-          style={{
-            display: "flex",
-            gap: 14,
-            flexWrap: "wrap",
-            marginTop: 12,
-            fontSize: 12.5,
-            fontWeight: 700,
-            color: "#475569",
-          }}
-        >
-          <span>🟢 Declared</span>
-          <span>🟧 Next Draw</span>
-          <span>⬜ Upcoming</span>
-          <span>⏰ Betting closes 2 mins before each draw</span>
-        </div>
-      </section>
-    </div>
-  );
-}
