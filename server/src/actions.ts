@@ -705,21 +705,32 @@ function effectiveClaimLimit(user: { claimLimit: number | null }): number {
 }
 
 // --- QR test payments + admin balance adjustments (TEST MODE ONLY) ---
-// A player's test pay string. It encodes only their test payment
+// A player's pay string. It encodes only their payment
 // identifier — their UPI ID when one is set, otherwise their mobile
 // number. It never encodes a password, token or any real payment
 // credential, and it is only ever a pointer to a test wallet.
-export const QR_PAY_PREFIX = "endingworld:test:";
+export const QR_PAY_PREFIX = "endingworld:pay:";
+// Legacy prefix, accepted when parsing so QR codes shared before the
+// rename still scan. New pay strings are generated with QR_PAY_PREFIX
+// only — nothing generates the legacy prefix any more.
+export const QR_PAY_LEGACY_PREFIX = "endingworld:test:";
 export function payStringFor(user: { upiId: string; phone: string }): string {
   const id = user.upiId.trim() || user.phone.trim();
   return `${QR_PAY_PREFIX}${id}`;
 }
 // Returns the identifier inside a scanned/typed pay string, or null
-// when the string is not an Ending World test pay code.
+// when the string is not an Ending World pay code. Accepts the current
+// "endingworld:pay:" prefix and the legacy "endingworld:test:" prefix,
+// so codes shared before the rename keep working.
 export function parsePayString(raw: string): string | null {
   const s = raw.trim();
-  if (!s.startsWith(QR_PAY_PREFIX)) return null;
-  const id = s.slice(QR_PAY_PREFIX.length).trim();
+  const prefix = s.startsWith(QR_PAY_PREFIX)
+    ? QR_PAY_PREFIX
+    : s.startsWith(QR_PAY_LEGACY_PREFIX)
+      ? QR_PAY_LEGACY_PREFIX
+      : null;
+  if (!prefix) return null;
+  const id = s.slice(prefix.length).trim();
   if (!id || /\s/.test(id) || id.length > 100) return null;
   return id;
 }
@@ -3298,7 +3309,7 @@ export const Actions = {
 
   getMyPayCode: defineAction({
     description:
-      "Returns the logged-in player's demo QR pay code: their test pay string (UPI ID when set, otherwise their mobile number, prefixed endingworld:test:) for receiving test money. Test mode only — the string encodes no password, token or real payment credential.",
+      "Returns the logged-in player's demo QR pay code: their pay string (UPI ID when set, otherwise their mobile number, prefixed endingworld:pay:) for receiving test money. Test mode only — the string encodes no password, token or real payment credential.",
     request: z.object({ token: z.string().min(1) }),
     response: z.object({
       payString: z.string(),
@@ -3323,7 +3334,7 @@ export const Actions = {
 
   getAdminPayCode: defineAction({
     description:
-      "Returns the admin's demo QR pay code (the admin phone number, prefixed endingworld:test:), for receiving test money in the admin console, plus whether that number has a player wallet to receive into. Test mode only — no real payment credential is encoded. Requires an admin session.",
+      "Returns the admin's demo QR pay code (the admin phone number, prefixed endingworld:pay:), for receiving test money in the admin console, plus whether that number has a player wallet to receive into. Test mode only — no real payment credential is encoded. Requires an admin session.",
     request: z.object({ token: z.string().min(1) }),
     response: z.object({
       payString: z.string(),

@@ -280,7 +280,7 @@ function Console(props: { token: string; data: AdminState }) {
             </p>
           </div>
           <div className="admin-card">
-            <h3>📷 QR — SEND &amp; RECEIVE AMOUNT (ADMIN)</h3>
+            <h3>QR — SEND &amp; RECEIVE AMOUNT (ADMIN)</h3>
             <AdminQrSection token={props.token} />
           </div>
           <div className="admin-card">
@@ -1599,10 +1599,8 @@ function AdminQrSection(props: { token: string }) {
   return (
     <>
       <QrPanel
-        heading="QR — admin receive & send (test mode)"
         payString={code.data?.payString ?? null}
         identifier={code.data?.identifier ?? ""}
-        receiveHint="This is the admin's receive code. A player who scans it sends test money to the admin's player wallet."
         sendFromNote=", credited to the player's Deposit Amount (no admin wallet is debited)"
         sendFn={async (args) => {
           const res = await api.adminQrSend({ token: props.token, ...args });

@@ -565,7 +565,7 @@ export function PlayerApp(props: {
 
         <div className="qrsection">
           <div className="qrbox">
-            <h3>📷 QR — SEND &amp; RECEIVE AMOUNT (PLAYER TO PLAYER)</h3>
+            <h3>QR — SEND &amp; RECEIVE AMOUNT (PLAYER TO PLAYER)</h3>
             {user ? (
               <PlayerQrSection token={token} />
             ) : (
@@ -2545,10 +2545,8 @@ function PlayerQrSection({ token }: { token: string }) {
   };
   return (
     <QrPanel
-      heading="QR — send & receive money"
       payString={code.data?.payString ?? null}
       identifier={code.data?.identifier ?? ""}
-      receiveHint="Show this code to another player."
       sendFn={async (args) => {
         const res = await api.qrSend({ token, ...args });
         // The send debits the sender's Deposit Amount at once — write
