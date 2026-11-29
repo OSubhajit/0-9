@@ -1,7 +1,7 @@
 // QR — receive & scan (TEST MODE ONLY).
 //
 // Shared by the Player Wallet and the Admin console. A receive QR
-// encodes one player's test pay string ("endingworld:test:<UPI ID or
+// encodes one player's pay string ("endingworld:pay:<UPI ID or
 // mobile>") — it never encodes a password, token or real payment
 // credential. The scanner uses the device camera when the browser
 // allows it (getUserMedia + jsQR decoding, frame by frame) and always
@@ -386,10 +386,8 @@ export type QrSendResult = {
 };
 
 export function QrPanel(props: {
-  heading: string;
   payString: string | null;
   identifier: string;
-  receiveHint: string;
   sendFromNote?: string;
   sendFn: (args: {
     payString: string;
@@ -443,13 +441,6 @@ export function QrPanel(props: {
       aria-label="QR send and receive"
       className="mt-4 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
     >
-      <h3 className="text-base font-bold">{props.heading}</h3>
-      <p className="mt-1 text-xs text-[var(--dim)]">
-        {props.receiveHint} The code below is yours: another player scans it
-        (or types the string under it) to send you money into your
-        Deposit Amount.
-      </p>
-
       <div className="mt-3 grid gap-4 sm:grid-cols-2">
         <div>
           <p className="text-sm font-bold tracking-widest text-[var(--dim)]">
@@ -517,7 +508,7 @@ export function QrPanel(props: {
             id="qr-pay-string"
             value={payInput}
             onChange={(e) => setPayInput(e.target.value)}
-            placeholder="endingworld:test:…"
+            placeholder="endingworld:pay:…"
             className="mono mt-1 w-full border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm"
           />
           <label
