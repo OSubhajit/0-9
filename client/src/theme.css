@@ -327,8 +327,9 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .ew-shake { animation: ew-shake 0.45s ease-in-out both; }
 
 /* ---- Real-app adaptations of the preview DOM ---- */
-/* Digit boxes are buttons (tap = buy one ₹10 entry via placeBet), not
-   the preview's qty inputs: there is no bulk-bet server action. */
+/* Digit boxes are buttons (tap = buy slots at ₹11 each via placeBet), not
+   the preview's qty inputs: there is no bulk-bet server action. The boxes
+   are blank white boxes showing only the digit number. */
 button.dcell {
   background: #fff;
   border: 1px solid #d1d5db;
@@ -344,9 +345,6 @@ button.dcell {
 button.dcell:disabled { cursor: not-allowed; opacity: 0.55; }
 button.dcell:hover:not(:disabled) { background: #fef9c3; }
 .dcell .dnum { display: block; font-size: clamp(18px,2.5vw,26px); font-weight: 900; line-height: 1.05; color: #111; }
-.dcell .dcnt, .dcell .damt { display: block; font-size: 10.5px; font-weight: 700; color: #475569; font-variant-numeric: tabular-nums; }
-.dcell .dmy { position: absolute; top: 2px; right: 2px; background: #f5c542; color: #422006; font-size: 10px; font-weight: 900; padding: 1px 4px; border-radius: 3px; }
-.dcell .dlead { display: block; font-size: 9px; font-weight: 900; letter-spacing: 0.04em; color: #b45309; }
 /* The button already shows its digit, so the preview's mobile
    ::before digit label would duplicate it. */
 @media (max-width: 860px) {
