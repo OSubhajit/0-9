@@ -396,12 +396,6 @@ export function PlayerApp(props: {
     : nextParts
       ? `${fmt12(nextParts.h, nextParts.mi)} (Tomorrow)`
       : "—";
-  const nextDrawSub =
-    drawNo !== null
-      ? `Draw #${drawNo} • Every 30 mins`
-      : "Tomorrow • First draw";
-  const drawNoLabel =
-    drawNo !== null ? `Draw #${drawNo} of 25 today` : "Draw # — of 25 today";
   const countdownTarget =
     phase === "betting" || phase === "locked"
       ? (data?.drawAt ?? data?.nextDrawAt ?? 0)
@@ -409,16 +403,6 @@ export function PlayerApp(props: {
   const cdLeft = Math.max(0, countdownTarget - serverNow);
   const countdown = `${Math.floor(cdLeft / 3600000)}:${String(Math.floor(cdLeft / 60000) % 60).padStart(2, "0")}:${String(Math.floor(cdLeft / 1000) % 60).padStart(2, "0")}`;
   const nowIst = istParts(serverNow);
-  const windowStatus =
-    phase === "closed"
-      ? "🌙 Closed — Opens 9:00 AM Tomorrow"
-      : phase === "locked"
-        ? "🔒 Betting Closed — Draw Soon"
-        : phase === "result"
-          ? "Result showing — next draw opens shortly"
-          : drawNo === 1 && nowIst.h * 60 + nowIst.mi < 9 * 60
-            ? "🟢 Open — First Draw (opened 8:33 AM)"
-            : "🟢 Open — 9 AM to 9 PM";
   const replayResult = () => {
     const res = (data?.games ?? [])
       .map((g) => ({
@@ -470,12 +454,9 @@ export function PlayerApp(props: {
       <main className="board" aria-label="Ending World player dashboard">
         <EndingWorldBanner
           nextDraw={nextDrawLabel}
-          nextDrawSub={nextDrawSub}
           todayDate={dateShort(serverNow)}
           nowTime={time12Sec(serverNow)}
-          windowStatus={windowStatus}
           timeToDraw={countdown}
-          drawNoLabel={drawNoLabel}
           drawsOpen={data?.phase !== "closed"}
         />
 

@@ -66,14 +66,18 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    ~122px tall and there were large empty navy gaps dome→title and
    title→wheel. Total height now ~198px desktop / ~140px mobile:
    gold field cut to dome height + ~8px, dome→title gap closed to
-   ~8px, title→wheel gap closed to ~4–12px, padding trimmed. */
+   ~8px, title→wheel gap closed to ~4–12px, padding trimmed.
+   Height increased 2026-11-29 at the user's request (banner was too
+   small at ~198px): total height ~300px desktop / ~210px mobile —
+   dome, dice, brand, wheel and chips all scaled up ~1.5x together
+   with the gaps restored proportionally. */
 /* Gold field above the navy banner: the wrap's padding-top is the
    dome's height plus ~8px of gold above the dome's peak, so the
    dome fills it and its base lands on the banner's top edge. The
    page behind the board is gold too, so the field reads as one gold
    band with the dome rising out of the navy banner into it. */
-.banner-wrap{position:relative;background:linear-gradient(180deg,#ffe98a 0%,#f5c542 55%,#d99a06 100%);padding-top:clamp(50px,7vw,68px)}
-.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(90px,13vw,130px);overflow:hidden}
+.banner-wrap{position:relative;background:linear-gradient(180deg,#ffe98a 0%,#f5c542 55%,#d99a06 100%);padding-top:clamp(75px,10.5vw,102px)}
+.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(135px,19.5vw,198px);overflow:hidden}
 /* The dome (card suits + two big 3D dice) is a shallow navy arch
    whose flat base sits on the banner's top edge and whose body rises
    into the gold field above, exactly like the reference image. Its
@@ -83,21 +87,21 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    top edge like the reference dice. Gold shows above the dome's peak
    (~8px), like the reference, where the dome rises into the
    gold field. */
-.arch{position:absolute;left:50%;top:clamp(4px,0.8vw,8px);transform:translateX(-50%);width:clamp(170px,20vw,240px);height:clamp(42px,5.5vw,58px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:50% 50% 0 0/100% 100% 0 0;z-index:3;border:3px solid rgba(255,217,77,.9);border-bottom:none}
-.arch svg{position:absolute;left:50%;bottom:clamp(-10px,-1vw,-6px);transform:translateX(-50%);width:clamp(64px,11vw,96px);height:auto}
-.arch .suit{position:absolute;font-size:clamp(12px,1.8vw,17px);line-height:1;z-index:4}
+.arch{position:absolute;left:50%;top:clamp(12px,2.25vw,18px);transform:translateX(-50%);width:clamp(255px,30vw,360px);height:clamp(63px,8.25vw,87px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:50% 50% 0 0/100% 100% 0 0;z-index:3;border:3px solid rgba(255,217,77,.9);border-bottom:none}
+.arch svg{position:absolute;left:50%;bottom:clamp(-15px,-1.5vw,-9px);transform:translateX(-50%);width:clamp(96px,16.5vw,144px);height:auto}
+.arch .suit{position:absolute;font-size:clamp(18px,2.7vw,26px);line-height:1;z-index:4}
 .arch .s-diamond{left:7%;top:52%;color:#f87171}
 .arch .s-spade{left:24%;top:10%;color:#fff}
 .arch .s-heart{right:20%;top:24%;color:#f87171}
 .arch .s-club{right:7%;top:52%;color:#fff}
-.brand{position:absolute;left:0;right:0;top:clamp(4px,0.8vw,8px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(22px,4vw,40px);line-height:1.1;letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
-.wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,48%);width:clamp(88px,11vw,128px);height:auto;z-index:1;opacity:.95}
+.brand{position:absolute;left:0;right:0;top:clamp(6px,1.2vw,12px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(33px,6vw,60px);line-height:1.1;letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
+.wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,48%);width:clamp(132px,16.5vw,192px);height:auto;z-index:1;opacity:.95}
 /* Piled chip clusters at the bottom corners (reference): chips lean
    on each other, green / red / blue, with individual rotations set
    inline. Two rows deep on phones (so the pile stays clear of the
    centred wheel), one row at 500px and up. The pile sits 4px above
    the banner's bottom edge so no chip is ever clipped by it. */
-.chips{position:absolute;bottom:4px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-end;width:clamp(56px,10vw,130px)}.chips.left{left:8px}.chips.right{right:8px;justify-content:flex-end}.chips svg{height:auto;margin-left:clamp(-8px,-1vw,-4px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
+.chips{position:absolute;bottom:4px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-end;width:clamp(84px,15vw,195px)}.chips.left{left:8px}.chips.right{right:8px;justify-content:flex-end}.chips svg{height:auto;margin-left:clamp(-12px,-1.5vw,-6px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
 @media (min-width:500px){.chips{flex-wrap:nowrap}}
 /* The banner tagline "7 SANGAM • 7 CHETAK • 7 SUPER" was removed
    2026-11-29 at the user's request — no tagline in the banner any
@@ -107,9 +111,9 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    the boxes scale fluidly and stay four-across; labels/values wrap
    inside their own box instead of the strip rearranging. */
 .infostrip{background:#13294d;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:clamp(6px,1.4vw,12px);padding:clamp(10px,1.8vw,14px) clamp(8px,2vw,18px);border-top:3px solid #f5c542}
-.infobox{border-radius:6px;text-align:center;padding:clamp(9px,1.5vw,11px) clamp(4px,.8vw,6px) clamp(10px,1.7vw,12px);box-shadow:4px 4px 0 rgba(0,0,0,.45);font-weight:700;color:#111;min-width:0}
-.infobox .lab{font-size:clamp(11px,1.8vw,20px)} .infobox .val{font-size:clamp(13px,2.3vw,24px);margin-top:2px;font-variant-numeric:tabular-nums} .infobox .sub{font-size:clamp(10px,1.4vw,12px);font-weight:700;opacity:.75;margin-top:2px}
-.ib-yellow{background:#fef08a}.ib-green{background:#86efac}.ib-sky{background:#7dd3fc}.ib-rose{background:#fda4af}
+.infobox{border-radius:6px;text-align:center;padding:clamp(12px,2vw,16px) clamp(4px,.8vw,6px);box-shadow:4px 4px 0 rgba(0,0,0,.45);font-weight:700;color:#111;min-width:0}
+.infobox .lab{font-size:clamp(11px,1.8vw,20px)} .infobox .val{font-size:clamp(13px,2.3vw,24px);margin-top:2px;font-variant-numeric:tabular-nums}
+.ib-yellow{background:#fef08a}.ib-green{background:#86efac}.ib-pink{background:#f472b6}.ib-orange{background:#fb923c}
 .syncbar{background:#0f2040;color:#dbeafe;border-top:1px solid rgba(255,255,255,.15);display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between;padding:10px 16px;font-size:13px}
 .sync-left{display:flex;align-items:center;gap:10px;font-weight:700;line-height:1.5;max-width:720px}
 .dot{flex:none;width:11px;height:11px;border-radius:50%;background:#22c55e;box-shadow:0 0 0 5px rgba(34,197,94,.25);animation:pulse 1.6s infinite}
