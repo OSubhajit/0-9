@@ -463,7 +463,7 @@ export function PlayerApp(props: {
   }, [phase, data?.drawId, data?.games]);
 
   return (
-    <div>
+    <div className="player-root">
       {/* Preview board: banner + info strip + game grid + teal login bar
           + action strip + QR + footer nav. Hidden while the separate
           My Account page is open. */}

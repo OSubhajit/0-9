@@ -21,7 +21,7 @@
    cause. */
 html,body{overflow-x:hidden;overflow-x:clip}
 img,svg,video,canvas{max-width:100%}
-body{font-family:Arial,Helvetica,sans-serif;background:radial-gradient(ellipse 90% 60% at 50% 0%,#ffe98a 0%,#f5c542 38%,#d99a06 72%,#9a6a00 100%);background-attachment:fixed;color:#111;min-height:100vh;padding:clamp(10px,2.5vw,22px) clamp(6px,1.5vw,10px) 28px;-webkit-font-smoothing:antialiased}
+body{font-family:Arial,Helvetica,sans-serif;background:radial-gradient(ellipse 90% 60% at 50% 0%,#fff59d 0%,#ffcf00 38%,#ffb300 72%,#ff9500 100%);background-attachment:fixed;color:#111;min-height:100vh;padding:clamp(10px,2.5vw,22px) clamp(6px,1.5vw,10px) 28px;-webkit-font-smoothing:antialiased}
 button,input{font-family:inherit}
 /* Form rows: an <input> will not shrink below its intrinsic size unless
    told to, so a two-field flex row overflows its card on phones — the
@@ -397,3 +397,121 @@ button.c-result:hover { filter: brightness(0.97); }
 /* Keep the preview's schedule slots honest: declared only from real
    settled rounds; nothing here is simulated. */
 .slot .st { font-size: clamp(8.5px,1.5vw,11px); font-weight: 900; margin-top: 6px; display: inline-block; padding: 2px clamp(3px,1vw,7px); border-radius: 999px; max-width: 100%; }
+
+/* ---- BRIGHT COLOURS (2026-11-29): the site looked dull — the page
+   gold is now vivid, the dark navy board (#0f2040) is a vivid royal
+   blue, and every row / pill / button is a brighter, more saturated
+   version of its own hue. PLAYER SITE ONLY: every rule below is scoped
+   under .player-root (the PlayerApp root div in player.tsx). The admin
+   console is rendered separately and never sits under .player-root, so
+   it keeps its exact current colours even for shared classes (.board,
+   .board-head, .chart-table, .modal, .btn-modal) and shared :root
+   variables (overridden here only under .player-root). The banner
+   image file is untouched. The old CSS/SVG banner (.banner, .arch,
+   .brand, .wheel, .chips, .banner-wrap) is the admin's banner and is
+   NOT touched. Contrast was measured, not eyeballed (WCAG ratios):
+   white on royal-blue board 6.70:1, gold #ffd94d on board 4.88:1,
+   white on sangam/header #e60023 4.78:1, dark #111 on chetak #84cc16
+   9.56:1 (white would be 1.98:1 — so the chetak row's text is dark),
+   white on super #2563eb 5.17:1, dark #111 on pills 6.17–14.90:1,
+   white on loginbar #0e8078 4.80:1, dark #231303 on bright orange
+   buttons 5.41–9.27:1 (white would be 2.61:1 — so the orange buttons'
+   text is dark brown now). The 24px bold win figure in --win is
+   3.45:1, which passes the large-text 3:1 bar. */
+.player-root{
+  --bg:#ffcf00; --surface:#fffdf4; --surface-2:#fff3bf; --text:#1a2340; --dim:#5a6478;
+  --border:#e6a800; --accent:#ffcf00; --accent-ink:#1a1402; --accent-text:#1a1402;
+  --win:#00a03c; --danger:#e60023; --navy:#1d4ed8; --navy-2:#2563eb; --teal:#0e8078;
+  --orange:#ff7a00; --orange-2:#f25c05; --gold-deep:#d99a06;
+}
+/* Royal-blue board + strips (was dull navy #0f2040 / #13294d). */
+.player-root .board{background:#1d4ed8;border-color:#1e40af}
+.player-root .board-head{background:#1e40af}
+.player-root .board-head .sub{color:#dbeafe}
+.player-root .infostrip{background:#1e40af;border-top-color:#ffd700}
+.player-root .syncbar{background:#1e40af}
+.player-root .syncbar .sync-meta{color:#dbeafe}
+.player-root .balbox{background:#1e40af;border-color:#6ef2c8}
+.player-root .balbox .bl{color:#6ef2c8}
+.player-root .balbox.main{border-color:#ffe600}
+.player-root .balbox.main .bl{color:#ffe600}
+.player-root .footnav{background:#1e40af;border-top-color:#ffd700}
+/* Brighter info pills, same hues, dark text. */
+.player-root .ib-yellow{background:#ffe600}
+.player-root .ib-green{background:#2ee66b}
+.player-root .ib-pink{background:#ff4da6}
+.player-root .ib-orange{background:#ff8c1a}
+/* Brighter game grid: vivid gold lines, vivid rows. */
+.player-root .board-table{border-color:#ffb300}
+.player-root .ghead{background:#e60023}
+.player-root .ghead>div{border-right-color:#ffb300}
+.player-root .grow{border-top-color:#ffb300}
+.player-root .grow>div{border-right-color:#ffb300}
+.player-root .dcell{border-right-color:#ffb300}
+.player-root .r-sangam{background:#e60023}
+.player-root .r-chetak{background:#84cc16;color:#111}
+.player-root .r-super{background:#2563eb}
+.player-root .r-sangam .c-name,.player-root .r-sangam .c-sr,.player-root .r-sangam .c-win,.player-root .r-sangam .c-qty,.player-root .r-sangam .c-amt{background:#e60023}
+.player-root .r-chetak .c-name,.player-root .r-chetak .c-sr,.player-root .r-chetak .c-win,.player-root .r-chetak .c-qty,.player-root .r-chetak .c-amt{background:#84cc16}
+.player-root .r-super .c-name,.player-root .r-super .c-sr,.player-root .r-super .c-win,.player-root .r-super .c-qty,.player-root .r-super .c-amt{background:#2563eb}
+/* Row text: white on the red/blue rows (4.78:1 / 5.17:1), dark on the
+   lime row (9.56:1). The old dark sub-names / Sr / Win on crimson were
+   only 2.69:1 — white fixes that. */
+.player-root .r-sangam .c-name .agent,.player-root .r-sangam .c-sr,.player-root .r-sangam .c-win{color:#fff}
+.player-root .r-super .c-name .agent,.player-root .r-super .c-sr,.player-root .r-super .c-win{color:#fff}
+.player-root .c-result{background:#ffe600}
+.player-root .c-result .buybtn:hover{background:#fff59d}
+.player-root .dcell input.filled{background:#ffd400}
+.player-root .boxinput:focus{outline-color:#ffd700}
+/* Brighter teal login / account bar. */
+.player-root .loginbar{background:#0e8078;border-top-color:#ffd700}
+.player-root .loginbar .who small{color:#fff}
+.player-root .totalsrow .note{color:#fff}
+.player-root .btn-login.gold{background:linear-gradient(180deg,#fff176,#ffcf00);border-color:#ffe600}
+.player-root #resultFlash{color:#0e8078}
+.player-root .grow-msg{color:#0e8078}
+/* Bright orange buttons with dark text (white was 2.61:1). */
+.player-root .btn-nav{background:linear-gradient(180deg,#ffa726,#ff7a00);color:#231303;text-shadow:none}
+.player-root .btn-go{background:linear-gradient(180deg,#ff8c1a,#f25c05);border-color:#7c2d12;color:#231303}
+.player-root .btn-modal{background:linear-gradient(180deg,#ff8c1a,#f25c05);border-color:#7c2d12;color:#231303}
+.player-root .btn-outline{border-color:#0e8078;color:#0e8078}
+.player-root .btn-outline:hover{background:#d6fff5}
+.player-root .btn-dark{background:#1d4ed8;border-color:#1d4ed8}
+.player-root .pt-btn{background:linear-gradient(180deg,#ff8c1a,#f25c05);border-color:#7c2d12;color:#231303}
+.player-root .pt-otplink{color:#0e8078}
+.player-root .pt-welcome b{color:#0e8078}
+.player-root .pt-logincard{border-color:#ffd700}
+.player-root .pt-brandline{color:#1d4ed8}
+/* QR + account sections. */
+.player-root .paypanel{background:#fff7cc;border-top-color:#ffd700}
+.player-root .qrbox{background:#fff7cc;border-color:#ffd400}
+.player-root .qrbox h3{color:#7c2d12}
+.player-root .qrcard{border-color:#ffd400}
+.player-root .scanview{background:repeating-linear-gradient(45deg,#1d4ed8,#1d4ed8 14px,#2563eb 14px,#2563eb 28px);color:#e0eaff;border-color:#ffd700}
+.player-root .section{border-top-color:#ffd700}
+.player-root .section h2{color:#1d4ed8}
+.player-root .section.alt{background:#fff3bf}
+.player-root .sugg .num{background:#1d4ed8}
+.player-root .sugg .tag{background:#ffe600}
+.player-root .sugg .tag.rec{background:#4ade80;color:#14532d}
+.player-root .approval{background:#1e40af}
+/* Shared-with-admin classes — scoped so the admin keeps its colours. */
+.player-root .modal{border-color:#ffd700}
+.player-root .modal header{background:#1e40af}
+.player-root .modal-veil{background:rgba(29,78,216,.78)}
+.player-root .chart-table th{background:#1e40af}
+.player-root .chart-table tr.latest td{background:#ffe600}
+.player-root .tabs button{border-color:#1d4ed8;color:#1d4ed8}
+.player-root .tabs button.on{background:linear-gradient(180deg,#fff176,#ffcf00)}
+.player-root .otpbox{background:#fff7cc;border-color:#ff9d00;color:#1d4ed8}
+.player-root .choicebtn{background:#fff7cc;border-color:#ffd400;color:#1d4ed8}
+.player-root .choicebtn.admin{border-color:#1d4ed8}
+.player-root .btn-modal.plain{color:#1d4ed8;border-color:#1d4ed8}
+.player-root .mform input:focus{outline-color:#ffd700}
+.player-root .pill{background:#ffe600}
+.player-root .pill.green{background:#4ade80;color:#14532d}
+.player-root .pill.blue{background:#60a5fa;color:#172554}
+/* Result Board overlay. */
+.player-root .rb-overlay{background:#1d4ed8}
+.player-root .rb-tile{background:linear-gradient(180deg,#1d4ed8 0%,#2563eb 55%,#3b82f6 100%);border-color:#ffd700}
+.player-root .rb-status{color:#dbeafe}
