@@ -700,3 +700,100 @@ button.rc-picker-title{cursor:pointer}
    (deep-blue strip, orange buttons, dark text). */
 .chart-page .player-root .btn-nav { font-size: clamp(12px, 2.6vw, 19px); }
 .chart-page .player-root .footnav { gap: clamp(6px, 1.2vw, 12px); padding: clamp(12px, 2vw, 16px) clamp(8px, 1.6vw, 14px) clamp(14px, 2.4vw, 20px); }
+
+/* ---- My Account redesign (2026-11-30): VISUAL ONLY. Every label,
+   amount, rule and flow is unchanged — only layout, spacing, cards,
+   typography and hierarchy change. All rules are scoped under
+   .player-root .acct-*, so the dashboard board, the standalone pages
+   and the admin console are untouched. The account view still sits
+   inside .player-zoom (1180px, zoom 0.5 on phones), so it scales
+   exactly as before. ---- */
+.player-root .acct { background: #fff8e1; }
+/* Header: deep-blue gradient with a gold rule; back is a ghost pill
+   on the blue, title is large gold display type with a gold bar. */
+.player-root .acct-head { background: linear-gradient(180deg, #1e3a8a 0%, #16337a 100%); padding: 16px 18px 18px; border-bottom: 3px solid #ffd700; }
+.player-root .acct-back { background: transparent; border: 2px solid rgba(255, 255, 255, .75); color: #fff; border-radius: 999px; padding: 8px 18px; font-weight: 800; font-size: 14px; cursor: pointer; }
+.player-root .acct-back:hover { background: rgba(255, 255, 255, .14); }
+.player-root .acct-title { font-family: "Titan One", Arial, sans-serif; color: #ffd94d; font-size: clamp(20px, 2.6vw, 26px); letter-spacing: 1.5px; margin: 14px 0 0; }
+.player-root .acct-title::after { content: ""; display: block; width: 64px; height: 4px; background: #ffd700; border-radius: 2px; margin-top: 8px; }
+/* Body: warm cream, cards float on it. */
+.player-root .acct-body { background: #fff8e1; padding: 16px 18px 22px; }
+/* Balance cards: white, rounded, soft shadow, coloured top accent —
+   gold for Deposit, green for Winning. Amounts are bigger, with real
+   hierarchy; labels and notes are unchanged text. */
+.player-root .acct-balances { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.player-root .acct-balance { background: #fff; border: 1px solid #f0d48a; border-top: 5px solid #ffcf00; border-radius: 14px; padding: 14px 16px 12px; box-shadow: 0 2px 10px rgba(30, 58, 138, .12); min-width: 0; }
+.player-root .acct-balance.win { border-top-color: #00a03c; }
+.player-root .acct-bal-label { font-size: 11px; letter-spacing: .12em; font-weight: 800; color: #5a6478; }
+.player-root .acct-bal-amount { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; font-size: 30px; font-weight: 800; line-height: 1.2; margin-top: 2px; color: #b98a00; }
+.player-root .acct-balance.win .acct-bal-amount { color: #00a03c; }
+.player-root .acct-bal-note { font-size: 11px; line-height: 1.5; margin-top: 2px; color: #5a6478; }
+.player-root .acct-bal-note.danger { font-weight: 700; color: #e60023; }
+/* User strip: avatar initial + identity + Log out pill. */
+.player-root .acct-user { display: flex; align-items: center; gap: 12px; background: #fff; border: 1px solid #f0d48a; border-radius: 14px; padding: 12px 14px; box-shadow: 0 2px 10px rgba(30, 58, 138, .10); margin-top: 12px; }
+.player-root .acct-avatar { flex: none; width: 44px; height: 44px; border-radius: 50%; background: linear-gradient(180deg, #1e3a8a, #16337a); color: #ffd94d; display: flex; align-items: center; justify-content: center; font-weight: 900; font-size: 20px; }
+.player-root .acct-user-info { flex: 1; min-width: 0; }
+.player-root .acct-user-label { font-size: 11px; letter-spacing: .12em; font-weight: 800; color: #5a6478; }
+.player-root .acct-user-name { font-weight: 800; font-size: 15px; margin-top: 1px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-root .acct-user-sub { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; font-size: 12px; color: #5a6478; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.player-root .acct-logout { flex: none; border: 2px solid #c99700; background: #fff; color: #5a6478; border-radius: 999px; padding: 9px 16px; font-weight: 800; font-size: 13px; cursor: pointer; }
+.player-root .acct-logout:hover { background: #fff8e1; }
+/* Tabs: one pill container, pill buttons, active tab deep blue. */
+.player-root .acct-tabs { display: flex; gap: 6px; margin-top: 14px; background: #fff; border: 1px solid #f0d48a; border-radius: 999px; padding: 6px; box-shadow: 0 2px 10px rgba(30, 58, 138, .08); }
+.player-root .acct-tabs button { flex: 1; min-width: 0; position: relative; border: none; background: transparent; border-radius: 999px; padding: 10px 4px; font-size: 13px; font-weight: 800; color: #5a6478; cursor: pointer; white-space: nowrap; }
+.player-root .acct-tabs button[aria-pressed="true"] { background: linear-gradient(180deg, #1e3a8a, #16337a); color: #fff; box-shadow: 0 3px 8px rgba(30, 58, 138, .35); }
+.player-root .acct-badge { position: absolute; top: 2px; right: 8px; background: #e60023; color: #fff; border-radius: 999px; min-width: 18px; height: 18px; display: inline-flex; align-items: center; justify-content: center; font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 10px; font-weight: 900; padding: 0 4px; }
+/* Section cards: white, rounded, soft shadow; one shared heading. */
+.player-root .acct-card { background: #fff; border: 1px solid #f0d48a; border-radius: 14px; padding: 16px; box-shadow: 0 2px 10px rgba(30, 58, 138, .10); margin-top: 14px; }
+.player-root .acct-card > h2 { font-size: 17px; font-weight: 900; letter-spacing: .04em; color: #1e3a8a; margin: 0; }
+.player-root .acct-footnote { font-size: 12px; line-height: 1.6; color: #5a6478; margin: 12px 0 0; }
+.player-root .acct-subhead { font-size: 13px; font-weight: 900; letter-spacing: .08em; color: #1e3a8a; margin: 18px 0 0; padding-left: 10px; border-left: 4px solid #ffd700; }
+.player-root .acct-sub { font-size: 12px; line-height: 1.6; color: #5a6478; margin: 6px 0 0; }
+/* Stat tiles: soft gold tint, rounded, bigger values; NET takes its
+   colour from its sign (green positive, red negative, plain at zero). */
+.player-root .acct-stats { display: grid; grid-template-columns: 1fr 1fr; gap: 10px; margin-top: 12px; }
+.player-root .acct-stat { background: #fff8e1; border: 1px solid #fde68a; border-radius: 12px; padding: 12px 14px; min-width: 0; }
+.player-root .acct-stat-label { font-size: 10px; letter-spacing: .1em; font-weight: 800; color: #5a6478; }
+.player-root .acct-stat-value { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; font-size: 21px; font-weight: 800; margin-top: 3px; color: #1a2340; }
+.player-root .acct-stat.pos .acct-stat-value { color: #00a03c; }
+.player-root .acct-stat.neg .acct-stat-value { color: #e60023; }
+/* Claim status: tinted by state — rose when blocked, green when open. */
+.player-root .acct-claim { margin-top: 10px; border-radius: 12px; padding: 12px 14px; font-size: 14px; line-height: 1.55; border: 1px solid #f0d48a; background: #fff8e1; }
+.player-root .acct-claim.blocked { background: #fef2f2; border-color: #fecaca; }
+.player-root .acct-claim.ok { background: #f0fdf4; border-color: #bbf7d0; }
+/* Inputs + primary button for the account forms. */
+.player-root .acct-input { height: 44px; border: 2px solid #d9c27a; border-radius: 10px; padding: 0 12px; font-size: 14px; background: #fffdf4; color: #111; }
+.player-root .acct-input:focus { outline: 3px solid #ffd700; border-color: #1a2340; }
+.player-root .acct-label { display: block; font-size: 12px; font-weight: 800; letter-spacing: .05em; color: #5a6478; margin: 12px 0 4px; }
+.player-root .acct-btn-primary { width: 100%; margin-top: 10px; background: linear-gradient(180deg, #1e3a8a, #16337a); color: #fff; border: none; border-radius: 10px; padding: 12px; font-weight: 900; font-size: 15px; cursor: pointer; box-shadow: 0 3px 10px rgba(30, 58, 138, .3); }
+.player-root .acct-btn-primary:disabled { opacity: .5; cursor: default; }
+.player-root .acct-btn-outline { border: 2px solid #1e3a8a; background: #fff; color: #1e3a8a; border-radius: 10px; padding: 11px 12px; font-weight: 900; font-size: 14px; cursor: pointer; }
+.player-root .acct-btn-ghost { border: 2px solid #c99700; background: #fff; color: #5a6478; border-radius: 10px; padding: 11px 12px; font-weight: 900; font-size: 14px; cursor: pointer; }
+/* Withdrawals + statement rows: rounded cards / rounded list. */
+.player-root .acct-wd { list-style: none; margin: 10px 0 0; padding: 0; display: grid; gap: 6px; }
+.player-root .acct-wd li { display: flex; align-items: center; justify-content: space-between; gap: 8px; border: 1px solid #f0d48a; border-radius: 10px; background: #fffdf4; padding: 8px 12px; font-size: 14px; }
+.player-root .acct-stmt { list-style: none; margin: 10px 0 0; padding: 0; border: 1px solid #f0d48a; border-radius: 12px; overflow: hidden; }
+.player-root .acct-stmt li { display: flex; align-items: flex-start; justify-content: space-between; gap: 8px; padding: 10px 12px; background: #fff; }
+.player-root .acct-stmt li + li { border-top: 1px solid #fde68a; }
+/* Notifications: pill kind chips, gold NEW badge, unread accent. */
+.player-root .acct-notif-head { display: flex; align-items: center; justify-content: space-between; gap: 10px; }
+.player-root .acct-btn-small { border: 2px solid #c99700; background: #fff; color: #5a6478; border-radius: 999px; padding: 7px 14px; font-size: 13px; font-weight: 800; cursor: pointer; }
+.player-root .acct-btn-small:disabled { opacity: .5; cursor: default; }
+.player-root .acct-empty { margin-top: 12px; border: 1px dashed #e6a800; background: #fff8e1; border-radius: 12px; padding: 14px; font-size: 14px; line-height: 1.6; color: #5a6478; }
+.player-root .acct-notif-list { list-style: none; margin: 12px 0 0; padding: 0; display: grid; gap: 8px; }
+.player-root .acct-notif { border: 1px solid #f0d48a; border-radius: 12px; padding: 12px 14px; background: #fff; }
+.player-root .acct-notif.unread { border-color: #ffcf00; background: #fff8e1; box-shadow: 0 2px 8px rgba(30, 58, 138, .10); }
+.player-root .acct-chip { display: inline-flex; align-items: center; border-radius: 999px; padding: 3px 9px; font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-size: 10px; font-weight: 900; letter-spacing: .08em; }
+.player-root .acct-chip.win { background: #dcfce7; color: #166534; }
+.player-root .acct-chip.result { background: #dbeafe; color: #1e40af; }
+.player-root .acct-chip.deposit { background: #fef08a; color: #854d0e; }
+.player-root .acct-chip.withdrawal { background: #ffedd5; color: #9a3412; }
+.player-root .acct-chip.account { background: #e0e7ff; color: #3730a3; }
+.player-root .acct-chip.notice { background: #f1f5f9; color: #475569; }
+.player-root .acct-new { font-size: 10px; font-weight: 900; letter-spacing: .08em; color: #b45309; background: #fef08a; border-radius: 999px; padding: 3px 8px; }
+/* Profile rows: clean card, alternating soft rows. */
+.player-root .acct-rows { margin-top: 12px; border: 1px solid #f0d48a; border-radius: 12px; overflow: hidden; }
+.player-root .acct-rows > div { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 11px 14px; background: #fff; }
+.player-root .acct-rows > div:nth-child(even) { background: #fff8e1; }
+.player-root .acct-rows dt { font-size: 11px; letter-spacing: .1em; font-weight: 800; color: #5a6478; }
+.player-root .acct-rows dd { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; text-align: right; margin: 0; }

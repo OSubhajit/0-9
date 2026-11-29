@@ -625,57 +625,66 @@ export function PlayerApp(props: {
       )}
 
       {user && accountOpen && (
-        <div className="board" aria-label="My account">
-          <div style={{ background: "#fff", padding: "10px 16px 0" }}>
+        <div className="board acct" aria-label="My account">
+          <div className="acct-head">
             <button
-              className="btn-dark"
+              className="acct-back"
               type="button"
               onClick={() => setAccountOpen(false)}
             >
               ← Back to game
             </button>
+            <div className="acct-title">
+              <span>YOUR ACCOUNT</span>
+            </div>
           </div>
-          <div className="board-head">
-            <span>YOUR ACCOUNT</span>
-          </div>
-          <div style={{ background: "#fff", padding: "14px 16px 18px" }}>
+          <div className="acct-body">
           <>
             {/* Amounts strip — the two amounts, always shown separately */}
-            <div className="mt-3 grid grid-cols-2 gap-2">
-              <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-                <p className="text-[11px] tracking-widest text-[var(--dim)]">
+            <div className="acct-balances">
+              <div className="acct-balance dep">
+                <p className="acct-bal-label">
                   DEPOSIT AMOUNT
                 </p>
-                <p className="mono text-2xl font-bold text-[var(--accent)]">
+                <p className="acct-bal-amount">
                   {inr(data?.myDepositBalance ?? user.depositBalance)}
                 </p>
-                <p className="text-[11px] font-bold text-[var(--danger)]">
+                <p className="acct-bal-note danger">
                   Non-withdrawable — play only
                 </p>
               </div>
-              <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-                <p className="text-[11px] tracking-widest text-[var(--dim)]">
+              <div className="acct-balance win">
+                <p className="acct-bal-label">
                   WINNING AMOUNT
                 </p>
-                <p className="mono text-2xl font-bold text-[var(--win)]">
+                <p className="acct-bal-amount">
                   {inr(data?.myWinningBalance ?? user.winningBalance)}
                 </p>
-                <p className="text-[11px] text-[var(--dim)]">
+                <p className="acct-bal-note">
                   Claimable above ₹150 · claim limit per 12 hrs shown in Wallet
                 </p>
               </div>
             </div>
 
             {/* Account strip */}
-            <div className="mt-2 flex items-stretch gap-2">
-              <div className="flex-1 border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-                <p className="text-[11px] tracking-widest text-[var(--dim)]">
+            <div className="acct-user">
+              <span
+                className="acct-avatar"
+                aria-hidden="true"
+              >
+                <svg width="22" height="22" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                  <circle cx="12" cy="8" r="4" fill="#ffd94d" />
+                  <path d="M4 20c1.5-3.5 4.5-5 8-5s6.5 1.5 8 5" fill="#ffd94d" />
+                </svg>
+              </span>
+              <div className="acct-user-info">
+                <p className="acct-user-label">
                   LOGGED IN AS
                 </p>
-                <p className="truncate text-sm font-semibold">
+                <p className="acct-user-name">
                   {user.name || user.phone}
                 </p>
-                <p className="mono truncate text-xs text-[var(--dim)]">
+                <p className="acct-user-sub">
                   {user.phone}
                   {user.upiId ? ` · ${user.upiId}` : ""}
                 </p>
@@ -684,7 +693,7 @@ export function PlayerApp(props: {
                 type="button"
                 aria-label="Log out"
                 onClick={() => logout.mutate()}
-                className="border border-[var(--border)] bg-[var(--surface)] px-3 text-sm text-[var(--dim)]"
+                className="acct-logout"
               >
                 Log out
               </button>
@@ -693,7 +702,7 @@ export function PlayerApp(props: {
             {/* Parts / tabs */}
             <nav
               aria-label="Sections"
-              className="mt-3 grid grid-cols-[1.05fr_0.75fr_1.45fr_0.85fr] border border-[var(--border)] bg-[var(--surface)]"
+              className="acct-tabs"
             >
               {(
                 [
@@ -713,15 +722,10 @@ export function PlayerApp(props: {
                       : label
                   }
                   onClick={() => setTab(key)}
-                  className={`relative px-1 py-2 text-xs font-bold sm:text-sm ${
-                    tab === key
-                      ? "bg-[var(--accent)] text-[var(--accent-ink)]"
-                      : "text-[var(--dim)]"
-                  }`}
                 >
                   {label}
                   {key === "notifications" && unreadCount > 0 && (
-                    <span className="mono absolute top-1 right-1 bg-[var(--danger)] px-1 text-[10px] font-bold text-white">
+                    <span className="acct-badge">
                       {unreadCount}
                     </span>
                   )}
@@ -1806,6 +1810,8 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
     .filter((t) => t.kind === "withdraw")
     .reduce((a, t) => a + Math.abs(t.amount), 0);
 
+  const net = returnedRecent - stakedRecent;
+
   const cells: [string, string][] = [
     ["ROUNDS PLAYED (RECENT)", String(roundsPlayed)],
     ["ROUNDS WON (RECENT)", String(roundsWon)],
@@ -1815,7 +1821,7 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
         ? `${Math.round((roundsWon / roundsPlayed) * 100)}%`
         : "—",
     ],
-    ["NET (RECENT ROUNDS)", `${returnedRecent - stakedRecent >= 0 ? "+" : "−"}${inr(Math.abs(returnedRecent - stakedRecent))}`],
+    ["NET (RECENT ROUNDS)", `${net >= 0 ? "+" : "−"}${inr(Math.abs(net))}`],
     ["TOTAL DEPOSITED", inr(deposited)],
     ["TOTAL WAGERED", inr(wagered)],
     ["TOTAL WON (2× WINS)", inr(won)],
@@ -1825,25 +1831,33 @@ function StatsSection(props: { history: RoundSummary[]; wallet?: Wallet }) {
   return (
     <section
       aria-label="My stats"
-      className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3"
+      className="acct-card"
     >
-      <h2 className="text-sm font-bold tracking-widest text-[var(--dim)]">
+      <h2>
         MY STATS
       </h2>
-      <div className="mt-2 grid grid-cols-2 gap-2">
+      <div className="acct-stats">
         {cells.map(([label, value]) => (
           <div
             key={label}
-            className="border border-[var(--border)] bg-[var(--surface-2)] px-2 py-2"
+            className={`acct-stat${
+              label === "NET (RECENT ROUNDS)"
+                ? net > 0
+                  ? " pos"
+                  : net < 0
+                    ? " neg"
+                    : ""
+                : ""
+            }`}
           >
-            <p className="text-[10px] tracking-widest text-[var(--dim)]">
+            <p className="acct-stat-label">
               {label}
             </p>
-            <p className="mono mt-0.5 text-base font-bold">{value}</p>
+            <p className="acct-stat-value">{value}</p>
           </div>
         ))}
       </div>
-      <p className="mt-2 text-xs text-[var(--dim)]">
+      <p className="acct-footnote">
         Recent-round stats cover the recent rounds you played; wallet totals cover
         your latest statement entries in Wallet.
       </p>
@@ -2027,31 +2041,31 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   return (
     <section
       aria-label="Wallet"
-      className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
+      className="acct-card"
     >
-      <h2 className="text-base font-bold">Wallet</h2>
+      <h2>Wallet</h2>
 
       {/* The two amounts, always separate */}
-      <div className="mt-2 grid grid-cols-2 gap-2">
-        <div className="border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-          <p className="text-[11px] tracking-widest text-[var(--dim)]">
+      <div className="acct-balances" style={{ marginTop: 12 }}>
+        <div className="acct-balance dep">
+          <p className="acct-bal-label">
             DEPOSIT AMOUNT
           </p>
-          <p className="mono text-xl font-bold text-[var(--accent)]">
+          <p className="acct-bal-amount">
             {data ? inr(data.depositBalance) : "…"}
           </p>
-          <p className="text-[11px] font-bold text-[var(--danger)]">
+          <p className="acct-bal-note danger">
             Non-withdrawable — can be used to play, never claimed
           </p>
         </div>
-        <div className="border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2">
-          <p className="text-[11px] tracking-widest text-[var(--dim)]">
+        <div className="acct-balance win">
+          <p className="acct-bal-label">
             WINNING AMOUNT
           </p>
-          <p className="mono text-xl font-bold text-[var(--win)]">
+          <p className="acct-bal-amount">
             {data ? inr(data.winningBalance) : "…"}
           </p>
-          <p className="text-[11px] text-[var(--dim)]">
+          <p className="acct-bal-note">
             The only claimable money — claims open above ₹150
           </p>
         </div>
@@ -2060,10 +2074,10 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       {/* Deposit money arrives only by QR transfer now — no manual
           top-up. Share your receive QR below, or have another player
           (or the admin) scan it to send you test money. */}
-      <h3 className="mt-3 text-sm font-bold tracking-widest text-[var(--dim)]">
+      <h3 className="acct-subhead">
         DEPOSIT — BY QR TRANSFER ONLY
       </h3>
-      <p className="mt-1 text-xs text-[var(--dim)]">
+      <p className="acct-sub">
         Deposit Amount can only be added by QR transfer — share your
         receive QR below, or scan another player&apos;s QR to send them
         money. Deposit Amount can be used to play but can NEVER be claimed
@@ -2071,12 +2085,15 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       </p>
 
       {/* Claim winnings to UPI */}
-      <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
+      <h3 className="acct-subhead">
         CLAIM WINNINGS — WITHDRAW TO UPI
       </h3>
       {data && claim && (
-        <div className="mt-2 border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-sm">
-          <p>
+        <div
+          className={`acct-claim ${
+            claimBlockedByAmount || claimBlockedByLimit ? "blocked" : "ok"
+          }`}
+        >          <p>
             Winning Amount:{" "}
             <span className="mono font-bold text-[var(--win)]">
               {inr(winningNow)}
@@ -2138,7 +2155,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
             placeholder="Amount ₹"
             value={wdAmount}
             onChange={(e) => setWdAmount(e.target.value)}
-            className="mono w-32 border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2"
+            className="mono w-32 acct-input"
           />
           <input
             aria-label="UPI ID for withdrawal"
@@ -2146,13 +2163,13 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
             placeholder="name@okhdfcbank"
             value={wdUpi}
             onChange={(e) => setWdUpi(e.target.value)}
-            className="mono flex-1 border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2"
+            className="mono flex-1 acct-input"
           />
         </div>
         <button
           type="submit"
           disabled={withdraw.isPending}
-          className="mt-2 w-full border border-[var(--accent)] px-3 py-2 font-bold text-[var(--accent)] disabled:opacity-50"
+          className="acct-btn-primary"
         >
           {withdraw.isPending ? "Starting…" : "Claim winnings"}
         </button>
@@ -2165,11 +2182,10 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       {wdDone && <p className="mt-1 text-sm text-[var(--win)]">{wdDone}</p>}
 
       {data && data.withdrawals.length > 0 && (
-        <ul className="mt-2 space-y-1">
+        <ul className="acct-wd">
           {data.withdrawals.map((w) => (
             <li
               key={w.id}
-              className="flex items-center justify-between border border-[var(--border)] px-2 py-1 text-sm"
             >
               <span className="mono">
                 {inr(w.amount)} → {w.upiId}
@@ -2196,23 +2212,23 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
       <PlayerQrSection token={token} />
 
       {/* Statement */}
-      <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
+      <h3 className="acct-subhead">
         WALLET STATEMENT
       </h3>
-      <p className="mt-1 text-xs text-[var(--dim)]">
+      <p className="acct-sub">
         Each row shows your Deposit Amount (Dep) and Winning Amount (Win)
         after that transaction.
       </p>
       {wallet.isPending ? (
-        <p className="mt-2 text-sm text-[var(--dim)]">Loading…</p>
+        <p className="acct-sub">Loading…</p>
       ) : !data || data.txns.length === 0 ? (
-        <p className="mt-2 text-sm text-[var(--dim)]">
+        <p className="acct-sub">
           No transactions yet. Receive money by QR below to start playing.
         </p>
       ) : (
-        <ul className="mt-2 divide-y divide-[var(--border)] border border-[var(--border)]">
+        <ul className="acct-stmt">
           {data.txns.map((t) => (
-            <li key={t.id} className="flex items-start justify-between gap-2 px-2 py-2">
+            <li key={t.id}>
               <div>
                 <p className="text-sm font-semibold">
                   {kindLabel[t.kind] ?? t.kind}
@@ -2302,16 +2318,25 @@ function NotificationsPanel({ token }: { token: string }) {
     withdraw_failed: "WITHDRAWAL",
     account: "ACCOUNT",
   };
+  const chipClass: Record<string, string> = {
+    win: "win",
+    result: "result",
+    topup: "deposit",
+    withdraw_processing: "withdrawal",
+    withdraw_paid: "withdrawal",
+    withdraw_failed: "withdrawal",
+    account: "account",
+  };
   const items = q.data?.notifications ?? [];
   const unread = q.data?.unreadCount ?? 0;
 
   return (
     <section
       aria-label="Notifications"
-      className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
+      className="acct-card"
     >
-      <div className="flex items-center justify-between gap-2">
-        <h2 className="text-base font-bold">Notifications</h2>
+      <div className="acct-notif-head">
+        <h2>Notifications</h2>
         <button
           type="button"
           disabled={unread === 0 || markRead.isPending}
@@ -2319,12 +2344,12 @@ function NotificationsPanel({ token }: { token: string }) {
             setMarkError("");
             markRead.mutate();
           }}
-          className="border border-[var(--border)] px-3 py-1 text-sm text-[var(--dim)] disabled:opacity-50"
+          className="acct-btn-small"
         >
           {markRead.isPending ? "Marking…" : "Mark all read"}
         </button>
       </div>
-      <p className="mt-1 text-xs text-[var(--dim)]">
+      <p className="acct-sub">
         In-app notifications only.
         {unread > 0 ? ` ${unread} unread.` : ""}
       </p>
@@ -2334,30 +2359,26 @@ function NotificationsPanel({ token }: { token: string }) {
         </p>
       )}
       {q.isPending ? (
-        <p className="mt-3 text-sm text-[var(--dim)]">Loading…</p>
+        <p className="acct-sub">Loading…</p>
       ) : items.length === 0 ? (
-        <p className="mt-3 border border-[var(--border)] bg-[var(--surface-2)] px-3 py-3 text-sm text-[var(--dim)]">
+        <p className="acct-empty">
           No notifications yet. Wins, round results, top-ups, withdrawals and
           account notices will appear here.
         </p>
       ) : (
-        <ul className="mt-3 space-y-2">
+        <ul className="acct-notif-list">
           {items.map((n) => (
             <li
               key={n.id}
-              className={`border px-3 py-2 ${
-                n.read
-                  ? "border-[var(--border)]"
-                  : "border-[var(--accent)] bg-[var(--surface-2)]"
-              }`}
+              className={`acct-notif${n.read ? "" : " unread"}`}
             >
               <div className="flex items-center justify-between gap-2">
-                <span className="mono text-[10px] font-bold tracking-widest text-[var(--accent)]">
+                <span className={`acct-chip ${chipClass[n.kind] ?? "notice"}`}>
                   {kindChip[n.kind] ?? "NOTICE"}
                 </span>
                 <span className="flex items-center gap-2">
                   {!n.read && (
-                    <span className="text-[10px] font-bold tracking-widest text-[var(--accent)]">
+                    <span className="acct-new">
                       NEW
                     </span>
                   )}
@@ -2429,24 +2450,23 @@ function ProfilePanel(props: {
   return (
     <section
       aria-label="Profile"
-      className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-4 py-4"
+      className="acct-card"
     >
-      <h2 className="text-base font-bold">Profile</h2>
-      <dl className="mt-3 divide-y divide-[var(--border)] border border-[var(--border)]">
+      <h2>Profile</h2>
+      <dl className="acct-rows">
         {rows.map(([label, value]) => (
           <div
             key={label}
-            className="flex items-center justify-between gap-3 px-3 py-2"
           >
-            <dt className="text-[11px] tracking-widest text-[var(--dim)]">
+            <dt>
               {label}
             </dt>
-            <dd className="mono text-right text-sm font-semibold">{value}</dd>
+            <dd>{value}</dd>
           </div>
         ))}
       </dl>
 
-      <h3 className="mt-4 text-sm font-bold tracking-widest text-[var(--dim)]">
+      <h3 className="acct-subhead">
         EDIT NAME &amp; UPI ID
       </h3>
       <form
@@ -2466,7 +2486,7 @@ function ProfilePanel(props: {
           save.mutate();
         }}
       >
-        <label htmlFor="profile-name" className={labelCls}>
+        <label htmlFor="profile-name" className="acct-label">
           Name
         </label>
         <input
@@ -2476,9 +2496,9 @@ function ProfilePanel(props: {
           value={name}
           onChange={(e) => setName(e.target.value)}
           placeholder="Your name"
-          className={inputCls}
+          className="acct-input w-full"
         />
-        <label htmlFor="profile-upi" className={labelCls}>
+        <label htmlFor="profile-upi" className="acct-label">
           Registered UPI ID
         </label>
         <input
@@ -2488,12 +2508,12 @@ function ProfilePanel(props: {
           value={upiId}
           onChange={(e) => setUpiId(e.target.value)}
           placeholder="name@okhdfcbank"
-          className={`mono ${inputCls}`}
+          className="mono acct-input w-full"
         />
         <button
           type="submit"
           disabled={save.isPending}
-          className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-ink)] disabled:opacity-50"
+          className="acct-btn-primary"
         >
           {save.isPending ? "Saving…" : "Save profile"}
         </button>
@@ -2511,19 +2531,19 @@ function ProfilePanel(props: {
         <button
           type="button"
           onClick={props.onResetPassword}
-          className="border border-[var(--accent)] px-3 py-2 font-bold text-[var(--accent)]"
+          className="acct-btn-outline"
         >
           Reset password
         </button>
         <button
           type="button"
           onClick={props.onLogout}
-          className="border border-[var(--border)] px-3 py-2 font-bold text-[var(--dim)]"
+          className="acct-btn-ghost"
         >
           Log out
         </button>
       </div>
-      <p className="mt-2 text-xs text-[var(--dim)]">
+      <p className="acct-footnote">
         Password reset verifies your registered mobile number with an OTP shown on screen.
       </p>
     </section>
