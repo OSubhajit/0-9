@@ -6,8 +6,13 @@
 // credential. The scanner uses the device camera when the browser
 // allows it (getUserMedia + jsQR decoding, frame by frame) and always
 // offers manual entry as a fallback, so a denied / missing camera can
-// never block a send. Every send is simulated test money: the server
-// moves it between test wallets and logs it; no real payment happens.
+// never block a send. iOS Safari notes: the camera is requested only
+// from the tap handler (user gesture), the <video> carries playsInline
+// + muted + autoPlay, the rear camera is preferred with `ideal` (with
+// a plain { video: true } fallback on OverconstrainedError), and every
+// failure shows a plain-language message instead of a blank scanner.
+// Every send is simulated test money: the server moves it between
+// test wallets and logs it; no real payment happens.
 import { useEffect, useRef, useState } from "react";
 import QRCode from "qrcode";
 import jsQR from "jsqr";
@@ -54,71 +59,175 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
   const canvasRef = useRef<HTMLCanvasElement>(null);
   const streamRef = useRef<MediaStream | null>(null);
   const rafRef = useRef(0);
+  const runRef = useRef(0);
+  const successTimerRef = useRef<number | null>(null);
   const onCodeRef = useRef(onCode);
   onCodeRef.current = onCode;
   const [status, setStatus] = useState<
-    "idle" | "starting" | "scanning" | "denied" | "unsupported"
+    | "idle"
+    | "starting"
+    | "scanning"
+    | "success"
+    | "denied"
+    | "unsupported"
   >("idle");
   const [error, setError] = useState("");
+  const [videoReady, setVideoReady] = useState(false);
+  const [scannedCode, setScannedCode] = useState("");
 
   const stop = () => {
     cancelAnimationFrame(rafRef.current);
+    if (successTimerRef.current !== null) {
+      window.clearTimeout(successTimerRef.current);
+      successTimerRef.current = null;
+    }
+    // Clear the element as well as stopping the tracks: on iOS a
+    // detached stream can leave a frozen last frame behind.
+    const video = videoRef.current;
+    if (video) video.srcObject = null;
     streamRef.current?.getTracks().forEach((t) => t.stop());
     streamRef.current = null;
+    setVideoReady(false);
   };
   useEffect(() => stop, []);
+  // React sets `muted` as a DOM property only, so the attribute is
+  // absent from the markup — iOS Safari wants the attribute present,
+  // so set it directly on the element.
+  useEffect(() => {
+    videoRef.current?.setAttribute("muted", "");
+  }, []);
+
+  const close = () => {
+    // Invalidate any in-flight start() so a late camera promise can
+    // never attach a stream after the user closed the scanner.
+    runRef.current += 1;
+    stop();
+    setStatus("idle");
+  };
 
   const start = async () => {
+    // start() is only ever called from the button's onClick, so the
+    // camera request always runs inside a user gesture — iOS Safari
+    // requires that. Never call this on mount.
+    if (
+      status !== "idle" &&
+      status !== "denied" &&
+      status !== "unsupported"
+    ) {
+      return;
+    }
     if (!navigator.mediaDevices?.getUserMedia) {
       setStatus("unsupported");
       return;
     }
+    const run = ++runRef.current;
     setStatus("starting");
     setError("");
+    setVideoReady(false);
+    setScannedCode("");
+    // iOS Safari rejects an exact facingMode outright on devices that
+    // cannot satisfy it, so prefer the rear camera with `ideal` and
+    // fall back to any camera on OverconstrainedError. Permission and
+    // hardware errors are NOT retried: a second prompt would not help.
+    const attempts: MediaStreamConstraints[] = [
+      { video: { facingMode: { ideal: "environment" } } },
+      { video: true },
+    ];
+    let stream: MediaStream | null = null;
+    let lastError: unknown = null;
+    for (const constraints of attempts) {
+      try {
+        stream = await navigator.mediaDevices.getUserMedia(constraints);
+        break;
+      } catch (e) {
+        lastError = e;
+        if (e instanceof DOMException && e.name === "OverconstrainedError") {
+          continue;
+        }
+        break;
+      }
+    }
+    if (run !== runRef.current) {
+      stream?.getTracks().forEach((t) => t.stop());
+      return;
+    }
+    if (!stream) {
+      stop();
+      setStatus("denied");
+      setError(cameraErrorMessage(lastError));
+      return;
+    }
+    streamRef.current = stream;
+    const video = videoRef.current;
+    if (!video) {
+      stop();
+      setStatus("denied");
+      setError(cameraErrorMessage(null));
+      return;
+    }
+    video.srcObject = stream;
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({
-        video: { facingMode: "environment" },
-      });
-      streamRef.current = stream;
-      const video = videoRef.current;
-      if (!video) return;
-      video.srcObject = stream;
+      // playsInline + muted + autoPlay (attributes on the element)
+      // let iOS play muted video without a fresh gesture; awaiting
+      // play() here also surfaces a real failure instead of hanging.
       await video.play();
-      setStatus("scanning");
-      const tick = () => {
-        const v = videoRef.current;
-        const canvas = canvasRef.current;
-        if (v && canvas && v.readyState === v.HAVE_ENOUGH_DATA) {
-          canvas.width = v.videoWidth;
-          canvas.height = v.videoHeight;
-          const ctx = canvas.getContext("2d", { willReadFrequently: true });
-          if (ctx) {
-            ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
-            const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
-            const code = jsQR(img.data, img.width, img.height);
-            if (code?.data) {
+    } catch (e) {
+      if (run !== runRef.current) {
+        stop();
+        return;
+      }
+      if (video.paused) {
+        stop();
+        setStatus("denied");
+        setError(cameraErrorMessage(e));
+        return;
+      }
+    }
+    if (run !== runRef.current) {
+      stop();
+      return;
+    }
+    setVideoReady(true);
+    setStatus("scanning");
+    const tick = () => {
+      const v = videoRef.current;
+      const canvas = canvasRef.current;
+      if (v && canvas && v.readyState === v.HAVE_ENOUGH_DATA) {
+        canvas.width = v.videoWidth;
+        canvas.height = v.videoHeight;
+        const ctx = canvas.getContext("2d", { willReadFrequently: true });
+        if (ctx) {
+          ctx.drawImage(v, 0, 0, canvas.width, canvas.height);
+          const img = ctx.getImageData(0, 0, canvas.width, canvas.height);
+          const code = jsQR(img.data, img.width, img.height);
+          if (code?.data) {
+            cancelAnimationFrame(rafRef.current);
+            // Brief success highlight before closing, so the user sees
+            // the scan land instead of the view vanishing instantly.
+            setScannedCode(code.data);
+            setStatus("success");
+            successTimerRef.current = window.setTimeout(() => {
+              successTimerRef.current = null;
+              if (run !== runRef.current) return;
               stop();
               setStatus("idle");
               onCodeRef.current(code.data);
-              return;
-            }
+            }, 380);
+            return;
           }
         }
-        rafRef.current = requestAnimationFrame(tick);
-      };
+      }
       rafRef.current = requestAnimationFrame(tick);
-    } catch (e) {
-      stop();
-      setStatus("denied");
-      setError(
-        e instanceof Error ? e.message : "The camera could not be opened.",
-      );
-    }
+    };
+    rafRef.current = requestAnimationFrame(tick);
   };
 
-  if (status === "idle" || status === "denied" || status === "unsupported") {
-    return (
-      <div>
+  const open =
+    status === "starting" || status === "scanning" || status === "success";
+
+  return (
+    <div>
+      {!open && (
         <button
           type="button"
           onClick={start}
@@ -126,50 +235,99 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
         >
           Open camera scanner
         </button>
-        {status === "denied" && (
-          <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
-            Camera unavailable ({error || "permission denied"}). Use manual
-            entry below instead — it works the same way.
-          </p>
-        )}
-        {status === "unsupported" && (
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            This browser has no camera access. Use manual entry below
-            instead — it works the same way.
-          </p>
-        )}
-      </div>
-    );
-  }
-
-  return (
-    <div>
-      <div className="relative border border-[var(--accent)] bg-black">
-        <video
-          ref={videoRef}
-          playsInline
-          muted
-          className="block aspect-[4/3] w-full object-cover"
-        />
-        <p className="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-center text-xs text-white">
-          {status === "starting"
-            ? "Starting camera…"
-            : "Point the camera at an Ending World QR code"}
+      )}
+      {status === "denied" && (
+        <p role="alert" className="mt-1 text-sm text-[var(--danger)]">
+          {error} Use the manual pay-string entry below instead — it works
+          the same way.
         </p>
-      </div>
-      <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
-      <button
-        type="button"
-        onClick={() => {
-          stop();
-          setStatus("idle");
-        }}
-        className="mt-2 border border-[var(--border)] px-3 py-1 text-sm"
+      )}
+      {status === "unsupported" && (
+        <p className="mt-1 text-sm text-[var(--dim)]">
+          This browser has no camera access. Use the manual pay-string entry
+          below instead — it works the same way.
+        </p>
+      )}
+      {/* The video area collapses open/closed with an animated height
+          (grid-template-rows trick) instead of appearing instantly, so
+          the manual-entry fields below it glide instead of jumping. */}
+      <div
+        className="qr-scan-collapse"
+        data-open={open ? "true" : "false"}
+        aria-hidden={!open}
       >
-        Close camera
-      </button>
+        <div className="qr-scan-collapse-inner">
+          <div
+            className={`qr-scanview relative mt-2 border border-[var(--accent)] bg-black ${
+              open ? "qr-scanview-in" : ""
+            }`}
+          >
+            <video
+              ref={videoRef}
+              playsInline
+              muted
+              autoPlay
+              onPlaying={() => setVideoReady(true)}
+              className={`qr-video block aspect-[4/3] w-full object-cover ${
+                videoReady ? "qr-video-ready" : ""
+              }`}
+            />
+            {status === "starting" && (
+              <p className="absolute inset-0 flex items-center justify-center text-sm text-white/80">
+                Starting camera…
+              </p>
+            )}
+            {status === "scanning" && (
+              <p className="absolute inset-x-0 bottom-0 bg-black/60 px-2 py-1 text-center text-xs text-white">
+                Point the camera at an Ending World QR code
+              </p>
+            )}
+            {status === "success" && (
+              <div className="qr-success absolute inset-0 flex flex-col items-center justify-center gap-2 bg-black/55 text-white">
+                <span className="qr-check" aria-hidden="true">
+                  ✓
+                </span>
+                <span className="text-sm font-bold">Code recognised</span>
+                <span className="mono max-w-full truncate px-3 text-xs opacity-80">
+                  {scannedCode}
+                </span>
+              </div>
+            )}
+          </div>
+          <canvas ref={canvasRef} className="hidden" aria-hidden="true" />
+          <button
+            type="button"
+            onClick={close}
+            tabIndex={open ? undefined : -1}
+            className="mt-2 border border-[var(--border)] px-3 py-1 text-sm"
+          >
+            Close camera
+          </button>
+        </div>
+      </div>
     </div>
   );
+}
+
+// Plain-language camera failures. iOS Safari's raw messages ("The
+// request is not allowed by the user agent…") tell the user nothing
+// useful, so each failure names what happened and what to do next.
+function cameraErrorMessage(e: unknown): string {
+  const name = e instanceof DOMException ? e.name : "";
+  switch (name) {
+    case "NotAllowedError":
+      return "Camera access was blocked. On iPhone: open Settings → Safari → Camera → Allow, then tap “Open camera scanner” again.";
+    case "NotFoundError":
+      return "No camera was found on this device.";
+    case "NotReadableError":
+      return "The camera is busy — another app may be using it. Close other camera apps and try again.";
+    case "OverconstrainedError":
+      return "This device’s camera could not be opened with these settings.";
+    default:
+      return e instanceof Error && e.message
+        ? `The camera could not be opened (${e.message}).`
+        : "The camera could not be opened.";
+  }
 }
 
 export type QrSendResult = {
