@@ -63,11 +63,9 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .brand{position:absolute;left:0;right:0;top:clamp(54px,9vw,72px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(30px,8.4vw,72px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
 .wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,45%);width:clamp(170px,26vw,240px);height:auto;z-index:1;opacity:.95}
 .chips{position:absolute;bottom:clamp(4px,1vw,8px);z-index:2;display:flex;align-items:flex-end}.chips.left{left:12px}.chips.right{right:12px}.chips svg{width:clamp(28px,5vw,52px);height:auto;margin-left:clamp(-16px,-1.6vw,-10px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
-/* Tagline used to sit bare on the navy and disappear where the roulette
-   wheel crossed it (even on desktop the middle of "7 SANGAM • 7 CHETAK •
-   7 SUPER" was lost against the wheel's cream centre). It is now a navy
-   pill above the wheel, so it reads identically at every width. */
-.tagline{position:absolute;left:50%;right:auto;transform:translateX(-50%);bottom:10px;text-align:center;z-index:3;color:#ffd94d;font-weight:800;letter-spacing:.14em;font-size:clamp(9px,2.4vw,11px);white-space:nowrap;background:rgba(15,32,64,.88);padding:3px 12px;border-radius:999px}
+/* The banner tagline "7 SANGAM • 7 CHETAK • 7 SUPER" was removed
+   2026-11-29 at the user's request — no tagline in the banner any
+   more; the game names live in the three game rows below. */
 /* Info strip — FOUR pills in a row at every width. It used to collapse
    to 2x2 below 861px, a different layout with uneven box heights. Now
    the boxes scale fluidly and stay four-across; labels/values wrap
