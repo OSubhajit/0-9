@@ -600,47 +600,69 @@ button.rc-picker-title{cursor:pointer}
   .chart-select label{font-size:15px}
 }
 
-/* ---- Mobile: one wide group (fix/mobile-onegroup): phones ≤640px ----
-   The user rejected BOTH earlier mobile treatments — the block rows
-   (b571576) that restructured the board to fit the phone, and the
-   scrollable board (8114913) that let the board scroll inside a
-   narrow page. What they want instead, like the Play India reference
-   (playindialottery.com on an iPhone): keep EVERYTHING exactly as
-   it is — the complete desktop layout, same 17-column table, same
-   proportions, same sizes — as ONE fixed-width group that scrolls
-   left/right as a single unit. If a side is out of frame, the user
-   scrolls to it; nothing is squeezed, restructured, or hidden.
-   How it works: the page root (.player-root, which wraps the banner,
-   the board with its info strip / game table / login bar / QR /
-   footer nav, the account view and the legal line) is fixed at
-   1180px — the desktop board's natural width — and the document is
-   allowed to scroll sideways again (the base rule clips html/body
-   overflow-x). The value matters and was measured, not guessed:
-   `visible` on the body makes the mobile browser EXPAND the layout
-   viewport to fit the 1180px group (innerWidth becomes 1180, the
-   whole page renders zoomed-out to fit the phone — the opposite of
-   what the user wants). `auto` keeps the layout viewport at the
-   device width (390) and makes the BODY the horizontal scroll
-   container (body.scrollWidth 1192, body.scrollLeft moves on a
-   touch swipe, window.scrollX stays 0) — the page scrolls left/right
-   as one unit at natural size, like the Play India reference. The
-   board's columns are percentages of the board, so
-   they stay desktop-sized; the only fluid parts are the clamp()/vw
-   sizes, which are frozen below at their desktop (1180px-viewport)
-   values. The footer nav is normal flow inside the board, so it
-   scrolls with the group. The fixed overlays (Terms, login dialog,
-   result board, QR scanner) are untouched and stay phone-sized.
+/* ---- Mobile: Play India view (fix/mobile-playindia): phones ≤640px ----
+   The user asked us to look at how playindialottery.com scrolls on
+   phones and implement that view. Probed 2026-11-30 (see
+   mobile4-evidence/probe-playindia.mjs + probe-mirror.mjs, and the
+   user's own iPhone screenshots):
+   - Play India is a fixed-width desktop slab with NO viewport meta
+     tag and no responsive CSS. Its intrinsic width is ~1212px
+     (a 100%-width table forced wider by its content: #dataTable
+     1206px, 16 columns, digit inputs 38x24px @14px). Mobile browsers
+     lay it out at that width and shrink it to fit: in Chromium the
+     layout viewport expands to 1212px and visualViewport.scale is
+     0.322 at 390px / 0.297 at 360px, so the WHOLE slab is visible at
+     once, digits ~12 CSS px on screen. No element scrolls inside
+     itself; the document itself is the only scroller.
+   - The user's own phone screenshots show it one zoom step further
+     in (~0.44-0.5 scale, ~740 of the 1212 layout px in frame, the
+     Qty column cut off at the right edge): most of the complete
+     board in frame, a short scroll right/left for the rest, the
+     whole slab — banner, pills, board, login row, buttons — moving
+     together as one unit. (Most likely the user had tapped a digit
+     box: iOS auto-zooms into inputs under 16px, and Play India's
+     digits are 14px.)
+   Our previous mobile treatment (fix/mobile-onegroup) kept the same
+   one-group idea but rendered the 1180px group at 1:1 scale, so a
+   phone showed only the left third and needed ~790px of scrolling.
+   What changes now: the group is still the complete desktop layout
+   at its natural 1180px width, still one unit, still scrolling
+   left/right together — but rendered at HALF SCALE with CSS `zoom`
+   (0.5), so a 390px phone shows 780 of the 1180 layout px (66%,
+   the same proportion as the user's Play India screenshots) and
+   scrolls only ~200px to reach BUY. Digit inputs render at ~20 CSS
+   px on screen (40.6 layout px x 0.5) — bigger than Play India's
+   ~12px, still full desktop size in layout, and the user can pinch-
+   zoom further exactly as on Play India.
+   Why `zoom` on an inner wrapper instead of the viewport meta
+   (Play India's own mechanism): our viewport meta stays
+   width=device-width, so the ≤640px media queries and the fixed
+   overlays keep working in device px. The zoom goes on
+   .player-zoom, an inner wrapper around the page content ONLY —
+   the overlays (Terms, login, result board, how-to, password reset)
+   are direct children of .player-root, outside the wrapper, so they
+   stay phone-sized and their fixed positioning is untouched (a
+   zoomed ancestor would shrink them and break `position: fixed`).
+   Measured in the VM before choosing this (mobile4-evidence/
+   zoom-test2.mjs): zoom:0.5 on an 1180px wrapper makes
+   body.scrollWidth 590, a real CDP touch swipe moves body.scrollLeft
+   0 -> 200 (the max), a fixed sibling dialog stays 360px and
+   centred, and typing into a zoomed input works. The QR scanner is
+   inline page content (no fixed overlay), so it scales with the
+   slab like Play India's inline login row.
    Desktop and the admin console are untouched: everything here is
    scoped under .player-root inside this one media query, and the
    admin console never renders .player-root. No behaviour or logic
-   changes. */
+   changes; player.tsx only gained the wrapper div. */
 @media (max-width: 640px) {
   /* Let the whole page scroll sideways as one unit (see note above):
      the BODY is the scroll container — a touch swipe moves
      body.scrollLeft, window.scrollX stays 0. */
   html, body { overflow-x: auto; }
-  /* One fixed-width group: the desktop layout at its natural width. */
-  .player-root { width: 1180px; }
+  /* One fixed-width group at half scale: the desktop layout at its
+     natural 1180px width, rendered like Play India — most of it in
+     frame, a short scroll for the rest. */
+  .player-root .player-zoom { width: 1180px; zoom: 0.5; }
   /* Freeze the fluid sizes at their desktop values (1180px viewport):
      info strip, game table header/rows/digits/Qty/Amt/BUY/result,
      balance boxes, footer nav, board head. */
