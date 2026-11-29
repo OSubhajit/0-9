@@ -2066,7 +2066,7 @@ function SwapPanel(props: {
           ? ` (${props.secondsLeft}s left)`
           : " (window closed right now)"}
         . If no swap is entered, the auto logic applies: the least-selected
-        digit by entry count wins and pays 2× per winning entry.
+        digit by entry count wins and pays ₹100 flat per winning entry.
       </p>
       <p className="mono mt-2 text-sm">
         Draw #{props.roundId} ·{" "}
