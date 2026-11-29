@@ -1605,7 +1605,7 @@ export const Actions = {
 
   topUp: defineAction({
     description:
-      "Simulated test-mode deposit: pretends a test payment succeeded and credits the Deposit Amount only (₹50 minimum, ₹50,000 maximum per deposit). Deposit Amount can be used to play but can never be claimed. No real money or payment provider is involved.",
+      "DISABLED: manual top-up was removed from the player site — Deposit Amount is added only by QR transfer (player-to-player qrSend, or admin adminQrSend / adjustBalance). Any call to this action is rejected.",
     request: z.object({
       token: z.string().min(1),
       amount: z
@@ -1621,48 +1621,9 @@ export const Actions = {
       ref: z.string(),
     }),
     async handler(ctx, args) {
-      const db = ctx.db<typeof schema>();
-      const now = Date.now();
-      const user = await userForToken(db, args.token);
-      if (!user) throw new Error("Log in first to deposit.");
-      const ref = randomRef("pay");
-      // Deposits go to the Deposit Amount only.
-      const newDeposit = user.depositBalance + args.amount;
-      const newTotal = newDeposit + user.winningBalance;
-      const stmts: any[] = [
-        db
-          .update(schema.users)
-          .set({ depositBalance: newDeposit, balance: newTotal })
-          .where(eq(schema.users.id, user.id)),
-        db.insert(schema.walletTxns).values({
-          userId: user.id,
-          kind: "topup",
-          amount: args.amount,
-          balanceAfter: newTotal,
-          depositAfter: newDeposit,
-          winningAfter: user.winningBalance,
-          ref,
-          note: "Deposit into Deposit Amount (test mode — simulated payment, no real money). Deposit Amount can be used to play but can never be claimed.",
-          createdAt: now,
-        }),
-        notifyStmt(
-          db,
-          user.id,
-          "topup",
-          `Deposit credited: ₹${args.amount}`,
-          `₹${args.amount} was added to your Deposit Amount — it is now ₹${newDeposit}. Deposit Amount can be used to play but can never be claimed or withdrawn. (Simulated payment — no real money.)`,
-          now,
-        ),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
-      ctx.invalidateQueries();
-      return {
-        balance: newTotal,
-        depositBalance: newDeposit,
-        winningBalance: user.winningBalance,
-        ref,
-      };
+      throw new Error(
+        "Manual top-up is disabled — add Deposit Amount by QR transfer only.",
+      );
     },
   }),
 
