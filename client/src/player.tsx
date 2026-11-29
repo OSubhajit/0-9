@@ -2179,7 +2179,7 @@ function LastResultsSection(props: {
 // digit (e.g. 5 in the 0 box), for every digit 0–9. The boxes are empty
 // white boxes like the preview — the digit number lives in the header
 // above each column, not inside the box. Nothing is bought by typing —
-// BUY (in the result cell of that row) confirms the whole row.
+// BUY (in its own column beside Amt.) confirms the whole row.
 function DigitInputs(props: {
   game: "sangam" | "chetak" | "super";
   gameName: string;
@@ -2914,6 +2914,7 @@ function BettingBoard(props: {
           ))}
           <div>Qty.</div>
           <div>Amt.</div>
+          <div>BUY</div>
           <div>{drawTime}</div>
         </div>
         {games.map((g) => {
@@ -2964,17 +2965,7 @@ function BettingBoard(props: {
                   aria-label={`${g.name} total amount in rupees — display only`}
                 />
               </div>
-              <div className="c-result">
-                <button
-                  type="button"
-                  className="rnum-btn"
-                  onClick={props.onReplayResult}
-                  aria-label={`Last result for ${g.name} — replay result board`}
-                >
-                  <span className={`rnum${g.lastResult ? "" : " time"}`}>
-                    {g.lastResult ? g.lastResult.finalDigit : drawTime}
-                  </span>
-                </button>
+              <div className="c-buy">
                 <button
                   type="button"
                   className="buybtn"
@@ -2993,6 +2984,18 @@ function BettingBoard(props: {
                   }}
                 >
                   {buying ? "BUYING…" : "BUY"}
+                </button>
+              </div>
+              <div className="c-result">
+                <button
+                  type="button"
+                  className="rnum-btn"
+                  onClick={props.onReplayResult}
+                  aria-label={`Last result for ${g.name} — replay result board`}
+                >
+                  <span className={`rnum${g.lastResult ? "" : " time"}`}>
+                    {g.lastResult ? g.lastResult.finalDigit : drawTime}
+                  </span>
                 </button>
               </div>
             </div>
