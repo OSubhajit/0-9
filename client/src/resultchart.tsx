@@ -3,8 +3,11 @@
 // no login). Shows one IST date at a time: 25 draw slots, 09:00 AM to
 // 09:00 PM every 30 minutes, with each game's declared result digit.
 // Data comes from the server action getResultsByDate — real stored
-// rounds only; a slot with no settled round shows "—", never an
-// invented result.
+// rounds where they exist; past dates in the last 7 years are filled
+// with deterministic seeded digits where no round is stored (the same
+// date always shows the same digits); a slot whose draw has not
+// happened yet, a future date, or a date older than 7 years shows
+// "—". The chart page itself renders whatever the action returns.
 //
 // The date picker is custom, like the reference screenshots: a day
 // grid (Su–Sa), a month grid (Jan–Dec) and a year grid, with a
@@ -44,7 +47,7 @@ function todayLong(now: number): string {
 }
 
 function validDate(p: DateParts): boolean {
-  if (p.y < 2020 || p.y > 2035 || p.m < 0 || p.m > 11 || p.d < 1 || p.d > 31) return false;
+  if (p.y < 2019 || p.y > 2035 || p.m < 0 || p.m > 11 || p.d < 1 || p.d > 31) return false;
   const days = new Date(Date.UTC(p.y, p.m + 1, 0)).getUTCDate();
   return p.d <= days;
 }
