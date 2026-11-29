@@ -13,9 +13,18 @@
 // grid (Su–Sa), a month grid (Jan–Dec) and a year grid, with a
 // "Today: …" footer. The date field shows DD-MM-YYYY in red, with a
 // calendar button and a Search button.
+// The chart page renders the SAME footer nav as the dashboard
+// (FooterNav), so MY ACCOUNT works here exactly like RESULT CHART:
+// a new tab via window.open. There is no login dialog on this page,
+// so USER LOGIN opens /my-account in a new tab — a guest lands on
+// the login window there, a logged-in player on the account page.
+// The nav sits in a .player-root wrapper so it looks identical to
+// the dashboard's nav (deep-blue strip, orange buttons with dark
+// text).
 import { useEffect, useState } from "react";
 import { useQuery } from "@tanstack/react-query";
 import { api } from "./api";
+import { FooterNav } from "./player";
 
 const IST_OFFSET_MS = (5 * 60 + 30) * 60_000;
 
@@ -213,6 +222,7 @@ export function ResultChartPage() {
   const [fieldText, setFieldText] = useState(toDisplay(today));
   const [pickerOpen, setPickerOpen] = useState(false);
   const [fieldError, setFieldError] = useState("");
+  const [appNote, setAppNote] = useState("");
 
   useEffect(() => {
     document.title = "Daily Result Chart — Ending World";
@@ -325,6 +335,18 @@ export function ResultChartPage() {
         </>
       )}
       <p className="chart-foot">Ending World • Daily Result Chart</p>
+      <div className="player-root">
+        <FooterNav
+          onResultChart={() => window.open("/result-chart", "_blank", "noopener")}
+          onMyAccount={() => window.open("/my-account", "_blank", "noopener")}
+          onUserLogin={() => window.open("/my-account", "_blank", "noopener")}
+          onAbout={() => window.open("/about", "_blank", "noopener")}
+          onApp={() => setAppNote("📱 Ending World Android App — coming soon.")}
+        />
+        {appNote && (
+          <p className="chart-note" role="status">{appNote}</p>
+        )}
+      </div>
     </div>
   );
 }
