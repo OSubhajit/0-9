@@ -198,17 +198,22 @@ export function EndingWorldBanner(props: {
   imageBanner?: boolean;
 }) {
   if (props.imageBanner) {
+    // The banner area is the image itself, exactly as provided: no
+    // stretching, no distortion, no cropping — it scales down
+    // proportionally only to fit (max-width:100%, height:auto) and is
+    // centred. The file is trimmed to the artwork's bounding box, and
+    // the wrap has no background or padding, so the wrap's height is
+    // the image's height. The info strip is a sibling below it, not
+    // part of the banner area.
     return (
-      <div className="banner-wrap banner-wrap-img">
-        {/* The banner area is the image itself, full width, height
-            scaling with width — no dome, suits, dice, wheel, chips or
-            title text. The image has a transparent background, so the
-            wrap carries no gold field and no padding. */}
-        <img
-          src="/ending-world-banner.webp"
-          className="banner-img"
-          alt="Ending World"
-        />
+      <>
+        <div className="banner-wrap banner-wrap-img">
+          <img
+            src="/ending-world-banner.webp"
+            className="banner-img"
+            alt="Ending World"
+          />
+        </div>
         {!props.compact && (
           <section className="infostrip" aria-label="Draw information">
             <div className="infobox ib-yellow">
@@ -229,7 +234,7 @@ export function EndingWorldBanner(props: {
             </div>
           </section>
         )}
-      </div>
+      </>
     );
   }
   return (
