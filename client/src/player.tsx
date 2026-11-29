@@ -189,6 +189,12 @@ export function PlayerApp(props: {
   // checked the admin password. Ordinary logins — and the player-side
   // choice for that same number — never touch this.
   onAdminUnlocked: (token: string) => void;
+  // /my-account tab: the footer nav's MY ACCOUNT button opens the
+  // account page in a NEW tab, and this tab loads directly by URL.
+  // Terms are skipped on that tab (a guest goes straight to the login
+  // window, a logged-in player straight to the account page), and a
+  // guest who logs in there lands on the account page.
+  startOnAccount?: boolean;
 }) {
   const queryClient = useQueryClient();
   // Inspect deterrents (player side only): right-click and inspect
@@ -196,8 +202,11 @@ export function PlayerApp(props: {
   // Deterrent only — the real protection is server-side.
   useInspectDeterrents();
   // Entry flow: Terms popup first, on every visit. Nothing of the game or
-  // dashboard renders until the terms are accepted.
-  const [termsAccepted, setTermsAccepted] = useState(false);
+  // dashboard renders until the terms are accepted. Skipped on the
+  // /my-account tab, where a guest must land on the login window.
+  const [termsAccepted, setTermsAccepted] = useState(
+    () => !!props.startOnAccount,
+  );
   // T&C "Back" dismisses the popup and the game is browsed as a guest;
   // the login popup only auto-opens after Accept.
   const [termsDismissed, setTermsDismissed] = useState(false);
@@ -222,7 +231,9 @@ export function PlayerApp(props: {
   // player; a guest is sent to the login/signup popup instead and
   // lands on My Account after logging in (authReturnToAccount).
   const [accountOpen, setAccountOpen] = useState(false);
-  const [authReturnToAccount, setAuthReturnToAccount] = useState(false);
+  const [authReturnToAccount, setAuthReturnToAccount] = useState(
+    () => !!props.startOnAccount,
+  );
   const [resetOpen, setResetOpen] = useState(false);
   // Guest browsing: the login/signup popup is optional — a guest can
   // close it ("Back to game") and browse the board without logging in;
@@ -271,9 +282,13 @@ export function PlayerApp(props: {
   // the guest already closed it. (Placed after `user` is declared.)
   // While a restored token is still being validated, wait — do not
   // flash the login popup at a player whose session is about to
-  // restore itself.
+  // restore itself. Only auto-open (and pick the mode) while the popup
+  // is NOT already open: an explicit openAuth() — e.g. USER LOGIN —
+  // must keep the mode it asked for. Without this guard the effect
+  // re-ran when openAuth cleared authDismissed and overwrote the
+  // requested "login" mode with the first-visit "signup" mode.
   useEffect(() => {
-    if (termsAccepted && !user && !authDismissed && !(token && session.isPending)) {
+    if (!authOpen && termsAccepted && !user && !authDismissed && !(token && session.isPending)) {
       // Read the visited flag live: hasVisited was captured at mount
       // (false on a first visit), so after a signup + logout it would
       // still say "signup" and the modal would reopen in the wrong mode.
@@ -281,7 +296,24 @@ export function PlayerApp(props: {
       setAuthMode(visitedNow ? "login" : "signup");
       setAuthOpen(true);
     }
-  }, [termsAccepted, user, authDismissed, hasVisited, token, session.isPending]);
+  }, [termsAccepted, user, authDismissed, authOpen, hasVisited, token, session.isPending]);
+
+  // /my-account tab: once the restored session has validated, show the
+  // account page for a logged-in player. Guarded by a ref so pressing
+  // "Back to game" or logging out in this tab does not reopen it.
+  // A guest never reaches this (no user) — they get the login window
+  // from the auto-open effect above, and handleLoggedIn opens the
+  // account page for them via authReturnToAccount.
+  const accountOpenedRef = useRef(false);
+  useEffect(() => {
+    if (props.startOnAccount && user && !accountOpenedRef.current) {
+      accountOpenedRef.current = true;
+      setAccountOpen(true);
+    }
+  }, [props.startOnAccount, user]);
+  useEffect(() => {
+    if (props.startOnAccount) document.title = "My Account — Ending World";
+  }, [props.startOnAccount]);
 
   // The board is visible to guests too, so getState polls with an empty
   // token until someone logs in (myEntries/balances are empty then).
@@ -576,15 +608,11 @@ export function PlayerApp(props: {
 
         <FooterNav
           onResultChart={() => window.open("/result-chart", "_blank", "noopener")}
-          onMyAccount={() => {
-            if (user) {
-              setTab("dashboard");
-              setAccountOpen(true);
-            } else {
-              setAuthReturnToAccount(true);
-              openAuth("signup");
-            }
-          }}
+          // MY ACCOUNT opens the account page in a NEW tab (/my-account):
+          // logged in, it shows the account; a guest gets the login
+          // window there. The in-page account view stays for the other
+          // entry points (USER LOGIN while logged in, login landing).
+          onMyAccount={() => window.open("/my-account", "_blank", "noopener")}
           onUserLogin={() => {
             if (user) {
               // The profile tab lives on the My Account page now.
@@ -807,8 +835,13 @@ export function PlayerApp(props: {
       )}
 
       {/* 2) Signup (first-time visitor) / Login (returning) popup.
-          Optional: a guest can close it and browse the board. */}
-      {termsAccepted && !user && authOpen && (
+          Optional: a guest can close it and browse the board.
+          Renders on an EXPLICIT openAuth() request even before Terms
+          were accepted: a guest who pressed "Back" on the Terms popup
+          and then taps USER LOGIN (or Scan QR / a board login prompt)
+          must get the login window, not a dead button. The automatic
+          first-visit popup below still requires Terms accepted. */}
+      {!user && authOpen && (
         <AuthModal
           initialMode={authMode}
           onLoggedIn={handleLoggedIn}
