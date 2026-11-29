@@ -78,7 +78,7 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .arch .suit{position:absolute;font-size:clamp(20px,3.4vw,30px);line-height:1;z-index:4}
 .arch .s-diamond{left:7%;top:52%;color:#f87171}
 .arch .s-spade{left:24%;top:10%;color:#fff}
-.arch .s-heart{right:24%;top:8%;color:#f87171}
+.arch .s-heart{right:20%;top:24%;color:#f87171}
 .arch .s-club{right:7%;top:52%;color:#fff}
 .brand{position:absolute;left:0;right:0;top:clamp(76px,12vw,120px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(32px,8.8vw,76px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
 .wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,45%);width:clamp(170px,26vw,240px);height:auto;z-index:1;opacity:.95}
