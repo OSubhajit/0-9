@@ -532,3 +532,20 @@ button.c-result:hover { filter: brightness(0.97); }
 .player-root .rb-overlay{background:#1e3a8a}
 .player-root .rb-tile{background:linear-gradient(180deg,#16337a 0%,#1e3a8a 55%,#2563eb 100%);border-color:#ffd700}
 .player-root .rb-status{color:#dbeafe}
+
+/* ---- QR scanner: smooth open/close + video fade-in (iOS fix) ---- */
+/* The scanner view grows/collapses with an animated height instead of
+   appearing instantly, so the manual-entry fields below it glide
+   instead of jumping. The video itself fades in once it is actually
+   playing, so there is no black flash then sudden picture. */
+.qr-scan-collapse{display:grid;grid-template-rows:0fr;transition:grid-template-rows .25s ease-out}
+.qr-scan-collapse[data-open="true"]{grid-template-rows:1fr}
+.qr-scan-collapse-inner{overflow:hidden;min-height:0}
+.qr-scanview-in{animation:qrSlideIn .25s ease-out}
+@keyframes qrSlideIn{from{opacity:0;transform:translateY(6px)}to{opacity:1;transform:translateY(0)}}
+.qr-video{opacity:0;transition:opacity .25s ease-out}
+.qr-video.qr-video-ready{opacity:1}
+.qr-success{animation:qrPop .22s ease-out}
+@keyframes qrPop{from{opacity:0;transform:scale(.92)}to{opacity:1;transform:scale(1)}}
+.qr-check{display:flex;align-items:center;justify-content:center;width:56px;height:56px;border-radius:50%;background:#22c55e;color:#fff;font-size:30px;font-weight:900;line-height:1}
+@media(prefers-reduced-motion:reduce){.qr-scan-collapse{transition:none}.qr-scanview-in,.qr-success{animation:none}.qr-video{transition:none;opacity:1}}
