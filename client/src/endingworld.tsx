@@ -192,7 +192,46 @@ export function EndingWorldBanner(props: {
   timeToDraw: string;
   drawsOpen: boolean;
   compact?: boolean;
+  // Player site only (2026-11-29): the user's supplied ENDING WORLD logo
+  // image replaces the CSS/SVG banner. The admin panel never passes this,
+  // so its banner is unchanged.
+  imageBanner?: boolean;
 }) {
+  if (props.imageBanner) {
+    return (
+      <div className="banner-wrap banner-wrap-img">
+        {/* The banner area is the image itself, full width, height
+            scaling with width — no dome, suits, dice, wheel, chips or
+            title text. The image has a transparent background, so the
+            wrap carries no gold field and no padding. */}
+        <img
+          src="/ending-world-banner.webp"
+          className="banner-img"
+          alt="Ending World"
+        />
+        {!props.compact && (
+          <section className="infostrip" aria-label="Draw information">
+            <div className="infobox ib-yellow">
+              <div className="lab">Next Draw Time</div>
+              <div className="val">{props.nextDraw}</div>
+            </div>
+            <div className="infobox ib-green">
+              <div className="lab">Today Date</div>
+              <div className="val">{props.todayDate}</div>
+            </div>
+            <div className="infobox ib-pink">
+              <div className="lab">Now Time</div>
+              <div className="val">{props.nowTime}</div>
+            </div>
+            <div className="infobox ib-orange">
+              <div className="lab">Time To Draw</div>
+              <div className="val">{props.drawsOpen ? props.timeToDraw : "—"}</div>
+            </div>
+          </section>
+        )}
+      </div>
+    );
+  }
   return (
     <div className="banner-wrap">
       <ChipDefs />

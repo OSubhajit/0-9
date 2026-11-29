@@ -77,6 +77,14 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    page behind the board is gold too, so the field reads as one gold
    band with the dome rising out of the navy banner into it. */
 .banner-wrap{position:relative;background:linear-gradient(180deg,#ffe98a 0%,#f5c542 55%,#d99a06 100%);padding-top:clamp(75px,10.5vw,102px)}
+/* Image banner (player site, 2026-11-29): the user's supplied ENDING
+   WORLD logo image is the banner. The image has a transparent
+   background, so the wrap carries no gold field and no padding — the
+   banner area is the image itself, full width, height scaling with
+   width (2172x724, 3:1), no distortion and no cropping. The page
+   behind is gold, so the image's thin transparent edges read as gold. */
+.banner-wrap-img{background:none;padding-top:0}
+.banner-img{display:block;width:100%;height:auto}
 .banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(135px,19.5vw,198px);overflow:hidden}
 /* The dome (card suits + two big 3D dice) is a shallow navy arch
    whose flat base sits on the banner's top edge and whose body rises
