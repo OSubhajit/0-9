@@ -600,12 +600,12 @@ export function PlayerApp(props: {
         </div>
 
         <FooterNav
-          onResultChart={() => window.open("/result-chart", "_blank", "noopener")}
-          // MY ACCOUNT opens the account page in a NEW tab (/my-account):
+          onResultChart={() => { window.location.href = "/result-chart"; }}
+          // MY ACCOUNT opens the account page in the SAME tab (/my-account):
           // logged in, it shows the account; a guest gets the login
           // window there. The in-page account view stays for the other
           // entry points (USER LOGIN while logged in, login landing).
-          onMyAccount={() => window.open("/my-account", "_blank", "noopener")}
+          onMyAccount={() => { window.location.href = "/my-account"; }}
           onUserLogin={() => {
             if (user) {
               // The profile tab lives on the My Account page now.
@@ -615,7 +615,7 @@ export function PlayerApp(props: {
               openAuth("login");
             }
           }}
-          onAbout={() => window.open("/about", "_blank", "noopener")}
+          onAbout={() => { window.location.href = "/about"; }}
           onApp={() =>
             setResultFlash("📱 Ending World Android App — coming soon.")
           }
@@ -2866,7 +2866,7 @@ function LoginBar(props: {
 // Preview footer nav — the four orange buttons + the Android app badge.
 // Exported: the standalone /about and /result-chart pages render the
 // SAME nav, so MY ACCOUNT (and the other buttons) work there exactly
-// as on the dashboard — new tab via window.open.
+// as on the dashboard — same-tab navigation via window.location.href.
 export function FooterNav(props: {
   onResultChart: () => void;
   onMyAccount: () => void;

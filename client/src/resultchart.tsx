@@ -1,4 +1,4 @@
-// Daily Result Chart — standalone page, opened in a NEW tab from the
+// Daily Result Chart — standalone page, opened in the SAME tab from the
 // dashboard's RESULT CHART button (route /result-chart, guest-viewable,
 // no login). Shows one IST date at a time: 25 draw slots, 09:00 AM to
 // 09:00 PM every 30 minutes, with each game's declared result digit.
@@ -15,7 +15,7 @@
 // calendar button and a Search button.
 // The chart page renders the SAME footer nav as the dashboard
 // (FooterNav), so MY ACCOUNT works here exactly like RESULT CHART:
-// a new tab via window.open. There is no login dialog on this page,
+// same-tab navigation via window.location.href. There is no login dialog on this page,
 // so USER LOGIN opens /my-account in a new tab — a guest lands on
 // the login window there, a logged-in player on the account page.
 // The nav sits in a .player-root wrapper so it looks identical to
@@ -337,10 +337,10 @@ export function ResultChartPage() {
       <p className="chart-foot">Ending World • Daily Result Chart</p>
       <div className="player-root">
         <FooterNav
-          onResultChart={() => window.open("/result-chart", "_blank", "noopener")}
-          onMyAccount={() => window.open("/my-account", "_blank", "noopener")}
+          onResultChart={() => { window.location.href = "/result-chart"; }}
+          onMyAccount={() => { window.location.href = "/my-account"; }}
           onUserLogin={() => window.open("/my-account", "_blank", "noopener")}
-          onAbout={() => window.open("/about", "_blank", "noopener")}
+          onAbout={() => { window.location.href = "/about"; }}
           onApp={() => setAppNote("📱 Ending World Android App — coming soon.")}
         />
         {appNote && (
