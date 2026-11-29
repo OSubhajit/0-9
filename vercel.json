@@ -1,5 +1,1 @@
-{
-  "installCommand": "bun install --frozen-lockfile",
-  "buildCommand": "bun run build",
-  "outputDirectory": "client/dist"
-}
+{"buildCommand":"bun run build","installCommand":"bun install --frozen-lockfile","outputDirectory":"client/dist","rewrites":[{"destination":"/index.html","source":"/result-chart"}]}
