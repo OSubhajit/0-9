@@ -599,3 +599,40 @@ button.rc-picker-title{cursor:pointer}
   .chart-page .chart-table th,.chart-page .chart-table td{padding:7px 4px}
   .chart-select label{font-size:15px}
 }
+
+/* ---- Mobile board (fix/mobile-layout): phones ≤640px wide ----
+   The full 17-column table keeps its exact desktop proportions and
+   column order, but at a 640px minimum width inside a horizontally
+   scrollable board area — the page itself never scrolls sideways.
+   At 640px each digit column is ~28px, so the digit inputs are
+   ~25×38px at 16px type: readable, and big enough to tap. 16px type
+   also stops iOS Safari auto-zooming the page when a digit box is
+   tapped (iOS zooms any input under 16px). Qty/Amt/BUY grow the same
+   way, the game name and sub-name get readable sizes, and the header
+   draw-time ("7:00 PM") fits on one line in the result column.
+   Desktop (and the admin console, which never renders .board-table)
+   is untouched: everything here is scoped under .player-root and
+   inside this one media query. */
+@media (max-width: 640px) {
+  .player-root .board-table {
+    overflow-x: auto;
+    -webkit-overflow-scrolling: touch;
+    overscroll-behavior-x: contain;
+    scrollbar-width: thin;
+  }
+  .player-root .grow,
+  .player-root .ghead { min-width: 640px; }
+  .player-root .dcell input { width: 88%; height: 38px; font-size: 16px; }
+  .player-root .c-qty .boxinput,
+  .player-root .c-amt .boxinput { width: 88%; height: 38px; font-size: 15px; }
+  .player-root .c-buy .buybtn { min-height: 38px; font-size: 12px; padding: 6px 1px; }
+  .player-root .ghead > div { font-size: 13px; }
+  .player-root .ghead > div:last-child { font-size: 12px; }
+  .player-root .c-name .gname { font-size: 15px; }
+  .player-root .c-name .agent { font-size: 10px; }
+  .player-root .c-sr,
+  .player-root .c-win { font-size: 13px; }
+  .player-root .c-result .rnum { font-size: 18px; }
+  .player-root .c-result .rnum.time { font-size: 13px; }
+}
+
