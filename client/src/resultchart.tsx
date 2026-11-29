@@ -15,9 +15,9 @@
 // calendar button and a Search button.
 // The chart page renders the SAME footer nav as the dashboard
 // (FooterNav), so MY ACCOUNT works here exactly like RESULT CHART:
-// same-tab navigation via window.location.href. There is no login dialog on this page,
-// so USER LOGIN opens /my-account in a new tab — a guest lands on
-// the login window there, a logged-in player on the account page.
+// same-tab navigation via window.location.href. PROFILE opens /profile
+// in the same tab — a guest lands on the login window there, a
+// logged-in player on the Profile section.
 // The nav sits in a .player-root wrapper so it looks identical to
 // the dashboard's nav (deep-blue strip, orange buttons with dark
 // text).
@@ -339,7 +339,7 @@ export function ResultChartPage() {
         <FooterNav
           onResultChart={() => { window.location.href = "/result-chart"; }}
           onMyAccount={() => { window.location.href = "/my-account"; }}
-          onUserLogin={() => window.open("/my-account", "_blank", "noopener")}
+          onProfile={() => { window.location.href = "/profile"; }}
           onAbout={() => { window.location.href = "/about"; }}
           onApp={() => setAppNote("📱 Ending World Android App — coming soon.")}
         />
