@@ -16,35 +16,66 @@ function RouletteWheel() {
     const a2 = (((i + 1) * step - 90) * Math.PI) / 180;
     const am = (((i + 0.5) * step - 90) * Math.PI) / 180;
     const d = `M100 100 L${100 + 88 * Math.cos(a1)} ${100 + 88 * Math.sin(a1)} A88 88 0 0 1 ${100 + 88 * Math.cos(a2)} ${100 + 88 * Math.sin(a2)} Z`;
+    const nx = 100 + 74 * Math.cos(am);
+    const ny = 100 + 74 * Math.sin(am);
+    // Numbers run radially, as on a real wheel (see the user's
+    // reference photo: gold rim, red/black pockets, white numerals).
+    const deg = (i + 0.5) * step;
     return (
       <g key={n}>
-        <path d={d} fill={WHEEL_COLS[i]} stroke="#94a3b8" strokeWidth="1" />
+        <path d={d} fill={WHEEL_COLS[i]} stroke="#d4a017" strokeWidth="1.5" />
         <text
-          x={100 + 76 * Math.cos(am)}
-          y={100 + 76 * Math.sin(am) + 3}
+          x={nx}
+          y={ny + 4}
           fill="#fff"
-          fontSize="9"
+          fontSize="11"
+          fontWeight="700"
           textAnchor="middle"
+          transform={`rotate(${deg} ${nx} ${ny})`}
         >
           {n}
         </text>
       </g>
     );
   });
+  // Eight gold spokes across the centre, as on the reference wheel.
+  const spokes = Array.from({ length: 8 }, (_, k) => {
+    const a = (k * Math.PI) / 4;
+    return (
+      <line
+        key={k}
+        x1={100 + 14 * Math.cos(a)}
+        y1={100 + 14 * Math.sin(a)}
+        x2={100 + 57 * Math.cos(a)}
+        y2={100 + 57 * Math.sin(a)}
+      />
+    );
+  });
   return (
     <svg className="wheel" viewBox="0 0 200 200" aria-hidden="true">
-      <circle cx="100" cy="100" r="98" fill="#94a3b8" />
-      <circle cx="100" cy="100" r="90" fill="#1a365d" />
+      <defs>
+        <radialGradient id="wheelGold" cx="50%" cy="42%" r="65%">
+          <stop offset="0%" stopColor="#fff7cc" />
+          <stop offset="45%" stopColor="#f5c542" />
+          <stop offset="80%" stopColor="#d4a017" />
+          <stop offset="100%" stopColor="#a67c00" />
+        </radialGradient>
+      </defs>
+      {/* Thick gold rim, like the reference wheel (was a flat grey ring). */}
+      <circle cx="100" cy="100" r="99" fill="url(#wheelGold)" />
+      <circle cx="100" cy="100" r="99" fill="none" stroke="#7c5a00" strokeWidth="1.5" />
+      <circle cx="100" cy="100" r="89" fill="#0f2040" />
       <g>{pockets}</g>
-      <circle cx="100" cy="100" r="52" fill="#fef3c7" />
-      <circle cx="100" cy="100" r="52" fill="none" stroke="#92400e" strokeWidth="2" />
-      <g stroke="#92400e" strokeWidth="3">
-        <line x1="100" y1="52" x2="100" y2="148" />
-        <line x1="52" y1="100" x2="148" y2="100" />
-        <line x1="66" y1="66" x2="134" y2="134" />
-        <line x1="134" y1="66" x2="66" y2="134" />
+      {/* Gold centre with spokes, like the reference (was flat cream
+          with a brown cross). */}
+      <circle cx="100" cy="100" r="60" fill="url(#wheelGold)" />
+      <circle cx="100" cy="100" r="60" fill="none" stroke="#8a6400" strokeWidth="2" />
+      <g stroke="#b98a00" strokeWidth="2.5">
+        {spokes}
       </g>
-      <circle cx="100" cy="100" r="13" fill="#fff" stroke="#92400e" strokeWidth="2" />
+      <circle cx="100" cy="100" r="34" fill="none" stroke="#b98a00" strokeWidth="1.5" />
+      <circle cx="100" cy="100" r="12" fill="url(#wheelGold)" stroke="#8a6400" strokeWidth="2" />
+      <circle cx="100" cy="100" r="4" fill="#8a6400" />
     </svg>
   );
 }
