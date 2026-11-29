@@ -600,112 +600,72 @@ button.rc-picker-title{cursor:pointer}
   .chart-select label{font-size:15px}
 }
 
-/* ---- Mobile board (fix/mobile-nosidescroll): phones ≤640px wide ----
-   The user rejected the previous fix's horizontally scrollable board:
-   the WHOLE page must fit the browser width — no page sideways scroll
-   AND no sideways scroll inside the board (board scrollWidth ==
-   visible width at 360/390/430px).
-   The 17-column table cannot fit a phone with readable digits (the
-   compressed-columns alternative leaves ~17px per digit at 390px),
-   so each game row becomes a compact block instead:
-     line 1 — game name + sub-name + "Sr. A · Win 2×" (left),
-              result digit / draw time chip (right)
-     line 2 — all 10 digit inputs in one full-width row, each labelled
-              with its digit above the box (the shared header row is
-              hidden on mobile; the label comes from .dcell[data-d])
-     line 3 — Qty. | Amt. | BUY in one row
-   At 390px each digit column is ~32px, so the inputs are ~32×38px at
-   16px type: readable and big enough to tap. 16px type also stops iOS
-   Safari auto-zooming the page when a digit box is tapped (iOS zooms
-   any input under 16px). Desktop (and the admin console, which never
-   renders .board-table) is untouched: everything here is scoped under
-   .player-root and inside this one media query. No behaviour or logic
-   changes — same typed inputs, Qty/Amt auto-update, BUY handler. */
+/* ---- Mobile: one wide group (fix/mobile-onegroup): phones ≤640px ----
+   The user rejected BOTH earlier mobile treatments — the block rows
+   (b571576) that restructured the board to fit the phone, and the
+   scrollable board (8114913) that let the board scroll inside a
+   narrow page. What they want instead, like the Play India reference
+   (playindialottery.com on an iPhone): keep EVERYTHING exactly as
+   it is — the complete desktop layout, same 17-column table, same
+   proportions, same sizes — as ONE fixed-width group that scrolls
+   left/right as a single unit. If a side is out of frame, the user
+   scrolls to it; nothing is squeezed, restructured, or hidden.
+   How it works: the page root (.player-root, which wraps the banner,
+   the board with its info strip / game table / login bar / QR /
+   footer nav, the account view and the legal line) is fixed at
+   1180px — the desktop board's natural width — and the document is
+   allowed to scroll sideways again (the base rule clips html/body
+   overflow-x). The value matters and was measured, not guessed:
+   `visible` on the body makes the mobile browser EXPAND the layout
+   viewport to fit the 1180px group (innerWidth becomes 1180, the
+   whole page renders zoomed-out to fit the phone — the opposite of
+   what the user wants). `auto` keeps the layout viewport at the
+   device width (390) and makes the BODY the horizontal scroll
+   container (body.scrollWidth 1192, body.scrollLeft moves on a
+   touch swipe, window.scrollX stays 0) — the page scrolls left/right
+   as one unit at natural size, like the Play India reference. The
+   board's columns are percentages of the board, so
+   they stay desktop-sized; the only fluid parts are the clamp()/vw
+   sizes, which are frozen below at their desktop (1180px-viewport)
+   values. The footer nav is normal flow inside the board, so it
+   scrolls with the group. The fixed overlays (Terms, login dialog,
+   result board, QR scanner) are untouched and stay phone-sized.
+   Desktop and the admin console are untouched: everything here is
+   scoped under .player-root inside this one media query, and the
+   admin console never renders .player-root. No behaviour or logic
+   changes. */
 @media (max-width: 640px) {
-  /* The shared 17-column header is hidden on mobile: its labels move
-     into each row (digit labels above the boxes, "Qty." / "Amt." above
-     the value boxes, Sr./Win into the name line's .meta). */
-  .player-root .ghead { display: none; }
-  .player-root .board-table { overflow-x: visible; }
-  /* Each game row is a 3-line block on a 10-column grid. */
-  .player-root .grow {
-    display: grid;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
-    grid-template-areas:
-      "name name name name name name name name res res"
-      "dig dig dig dig dig dig dig dig dig dig"
-      "qty qty qty amt amt amt buy buy buy buy";
-    gap: 7px 0;
-    padding: 9px 10px;
-    min-width: 0;
-  }
-  .player-root .grow > div { border-right: none; padding: 0; min-width: 0; }
-  .player-root .c-name { grid-area: name; align-items: flex-start; text-align: left; justify-content: center; }
-  .player-root .c-name .gname { font-size: 16px; }
-  .player-root .c-name .agent { font-size: 10px; }
-  .player-root .c-name .meta { display: block; font-size: 11px; font-weight: 700; color: #111; margin-top: 2px; }
-  /* Sr. / Win columns are redundant on mobile: the same info is in
-     the name line's .meta ("Sr. A · Win 2×"). */
+  /* Let the whole page scroll sideways as one unit (see note above):
+     the BODY is the scroll container — a touch swipe moves
+     body.scrollLeft, window.scrollX stays 0. */
+  html, body { overflow-x: auto; }
+  /* One fixed-width group: the desktop layout at its natural width. */
+  .player-root { width: 1180px; }
+  /* Freeze the fluid sizes at their desktop values (1180px viewport):
+     info strip, game table header/rows/digits/Qty/Amt/BUY/result,
+     balance boxes, footer nav, board head. */
+  .player-root .infostrip { gap: 12px; padding: 14px 18px; }
+  .player-root .infobox { padding: 16px 6px; }
+  .player-root .infobox .lab { font-size: 20px; }
+  .player-root .infobox .val { font-size: 24px; }
+  .player-root .ghead > div { font-size: 17px; padding: 9px 1px; }
+  .player-root .ghead > div:last-child { font-size: 16px; }
+  .player-root .c-name .gname { font-size: 30px; }
+  .player-root .c-name .agent { font-size: 15px; }
   .player-root .c-sr,
-  .player-root .c-win { display: none; }
-  /* Digit row: full-width 10-column grid inside the block. */
-  .player-root .grow > .digits {
-    grid-area: dig;
-    display: grid;
-    grid-template-columns: repeat(10, minmax(0, 1fr));
-    gap: 4px;
-    border: none;
-    padding: 0;
-  }
-  .player-root .dcell {
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: flex-start;
-    gap: 2px;
-    border-right: none;
-    padding: 0;
-  }
-  .player-root .dcell::before {
-    content: attr(data-d);
-    font-size: 13px;
-    font-weight: 800;
-    line-height: 1;
-    color: #fff;
-  }
-  .player-root .dcell input { width: 100%; height: 38px; font-size: 16px; }
-  /* Qty. / Amt. / BUY row: labelled value boxes, BUY bottom-aligned. */
-  .player-root .c-qty { grid-area: qty; }
-  .player-root .c-amt { grid-area: amt; }
-  .player-root .c-buy { grid-area: buy; justify-content: flex-end; }
-  .player-root .c-qty,
-  .player-root .c-amt {
-    flex-direction: column;
-    align-items: stretch;
-    justify-content: flex-end;
-    gap: 2px;
-  }
-  .player-root .c-qty::before,
-  .player-root .c-amt::before {
-    font-size: 11px;
-    font-weight: 800;
-    line-height: 1;
-    color: #fff;
-    text-align: center;
-  }
-  .player-root .c-qty::before { content: "Qty."; }
-  .player-root .c-amt::before { content: "Amt."; }
+  .player-root .c-win { font-size: 18px; }
+  .player-root .dcell input,
+  .player-root .boxinput { height: 38px; font-size: 19px; }
   .player-root .c-qty .boxinput,
-  .player-root .c-amt .boxinput { width: 100%; height: 38px; font-size: 15px; }
-  .player-root .c-buy .buybtn { height: 38px; font-size: 13px; padding: 6px 4px; }
-  /* Result chip at the right of the name line. */
-  .player-root .c-result {
-    grid-area: res;
-    background: #fff59d;
-    border-radius: 6px;
-    padding: 4px 6px;
-  }
-  .player-root .c-result .rnum { font-size: 18px; }
-  .player-root .c-result .rnum.time { font-size: 13px; }
+  .player-root .c-amt .boxinput { font-size: 18px; }
+  .player-root .c-result .rnum { font-size: 30px; }
+  .player-root .c-result .rnum.time { font-size: 20px; }
+  .player-root .c-buy .buybtn { font-size: 12px; }
+  .player-root .balgrid { gap: 10px; }
+  .player-root .balbox { padding: 10px 10px; }
+  .player-root .balbox .bl { font-size: 12px; }
+  .player-root .balbox .bv { font-size: 22px; }
+  .player-root .footnav { gap: 12px; padding: 16px 14px 20px; }
+  .player-root .btn-nav { font-size: 19px; padding: 12px 4px; }
+  .player-root .board-head { font-size: 19px; }
 }
-
