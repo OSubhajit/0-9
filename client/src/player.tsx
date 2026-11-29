@@ -1963,14 +1963,12 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   const data: Wallet | undefined = wallet.data;
 
   const [wdAmount, setWdAmount] = useState("");
-  const [wdUpi, setWdUpi] = useState(userUpi);
   const [wdError, setWdError] = useState("");
   const [wdDone, setWdDone] = useState("");
 
-  useEffect(() => {
-    if (userUpi && !wdUpi) setWdUpi(userUpi);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [userUpi]);
+  // The withdrawal UPI is the registered UPI, shown read-only here.
+  // It can only be changed in the Profile section — never in Wallet.
+  const wdUpi = userUpi;
 
   const withdraw = useMutation({
     mutationFn: async () =>
@@ -2047,19 +2045,6 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </div>
       </div>
 
-      {/* Deposit money arrives only by QR transfer now — no manual
-          top-up. Share your receive QR below, or have another player
-          (or the admin) scan it to send you test money. */}
-      <h3 className="acct-subhead">
-        DEPOSIT — BY QR TRANSFER ONLY
-      </h3>
-      <p className="acct-sub">
-        Deposit Amount can only be added by QR transfer — share your
-        receive QR below, or scan another player&apos;s QR to send them
-        money. Deposit Amount can be used to play but can NEVER be claimed
-        or withdrawn, no matter how large it grows.
-      </p>
-
       {/* Claim winnings to UPI */}
       <h3 className="acct-subhead">
         CLAIM WINNINGS — WITHDRAW TO UPI
@@ -2117,13 +2102,23 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
             return;
           }
           if (!/^[\w.\-]{2,}@[a-zA-Z]{2,}$/.test(wdUpi.trim())) {
-            setWdError("Enter a valid UPI ID like name@okhdfcbank.");
+            setWdError(
+              "No valid UPI ID is set. Add it in your Profile — the UPI here can't be changed.",
+            );
             return;
           }
           withdraw.mutate();
         }}
       >
         <div className="mt-2 flex gap-2">
+          <input
+            aria-label="UPI ID for withdrawal"
+            name="upiId"
+            placeholder="No UPI ID set — add it in Profile"
+            value={wdUpi}
+            readOnly
+            className="mono flex-1 acct-input"
+          />
           <input
             aria-label="Claim amount in rupees"
             name="amount"
@@ -2132,14 +2127,6 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
             value={wdAmount}
             onChange={(e) => setWdAmount(e.target.value)}
             className="mono w-32 acct-input"
-          />
-          <input
-            aria-label="UPI ID for withdrawal"
-            name="upiId"
-            placeholder="name@okhdfcbank"
-            value={wdUpi}
-            onChange={(e) => setWdUpi(e.target.value)}
-            className="mono flex-1 acct-input"
           />
         </div>
         <button
