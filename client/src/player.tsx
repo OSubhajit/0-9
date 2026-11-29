@@ -1017,9 +1017,17 @@ function AuthModal(props: {
             <>
               {/* Approved spinning poker-table login animation (fast,
                   ~2.2s): table spins in, cards deal and flip, then the
-                  login card rises in the lower half. */}
+                  login card rises in the lower half.
+                  NOTE (2026-11-29): the rise wrapper used to carry
+                  animationDelay 1.3s. With `both` fill mode that holds
+                  the form at the 0% keyframe (opacity 0) for the whole
+                  delay, so the dialog opened with a large blank white
+                  form area for ~1.9s — reported live as "form does not
+                  render". No delay now: the form rises in over 0.6s as
+                  the dialog opens, while the table animation plays above
+                  it. The intro itself is untouched. */}
               <PokerTableIntro />
-              <div className="ew-login-rise" style={{ animationDelay: "1.3s" }}>
+              <div className="ew-login-rise">
                 <div className="tabs">
                   <button
                     type="button"
