@@ -54,40 +54,44 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
    on the banner's top edge and whose body rises into the gold field,
    holding the four card suits around two big 3D red dice that overlap
    the dome's base a little, sitting on the banner's top edge. The dome
-   is a true semicircle (height = half its width). The corner chips
-   are piled clusters (green / red / blue stacks leaning on each
-   other, two rows deep) like the reference, not a single row. */
+   is a shallow arch (height ~30% of its width, like the reference),
+   not a tall semicircle. The corner chips are piled clusters
+   (green / red / blue stacks leaning on each other, two rows deep)
+   like the reference, not a single row. The whole banner was shrunk
+   2026-11-29 to the reference's compact proportions (total height
+   ~360px desktop / ~260px mobile, was ~650px / ~440px): dome,
+   dice, brand, wheel and chips all scaled down ~45–55% together. */
 /* Gold field above the navy banner: the wrap's padding-top is the
    dome's height plus 20–30px of gold above the dome's peak, so the
    dome fills it and its base lands on the banner's top edge. The
    page behind the board is gold too, so the field reads as one gold
    band with the dome rising out of the navy banner into it. */
-.banner-wrap{position:relative;background:linear-gradient(180deg,#ffe98a 0%,#f5c542 55%,#d99a06 100%);padding-top:clamp(160px,26vw,250px)}
-.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(280px,50vw,400px);overflow:hidden}
-/* The dome (card suits + two big 3D dice) is a navy semicircle whose
-   flat base sits on the banner's top edge and whose body rises into
-   the gold field above, exactly like the reference image. Its bottom
-   edge is invisible against the navy banner (navy on navy, no bottom
-   border), so it reads as a dome sitting on the banner. The dice
-   overlap the dome's base by ~6–10px, sitting on the banner's top
-   edge like the reference dice. Gold shows above the dome's peak
-   (20–30px), like the reference, where the dome rises into the
+.banner-wrap{position:relative;background:linear-gradient(180deg,#ffe98a 0%,#f5c542 55%,#d99a06 100%);padding-top:clamp(90px,11vw,120px)}
+.banner{position:relative;background:linear-gradient(180deg,#1a365d 0%,#0f2040 72%);height:clamp(170px,30vw,240px);overflow:hidden}
+/* The dome (card suits + two big 3D dice) is a shallow navy arch
+   whose flat base sits on the banner's top edge and whose body rises
+   into the gold field above, exactly like the reference image. Its
+   bottom edge is invisible against the navy banner (navy on navy, no
+   bottom border), so it reads as a dome sitting on the banner. The
+   dice overlap the dome's base by ~6–10px, sitting on the banner's
+   top edge like the reference dice. Gold shows above the dome's peak
+   (30px), like the reference, where the dome rises into the
    gold field. */
-.arch{position:absolute;left:50%;top:clamp(20px,3vw,30px);transform:translateX(-50%);width:clamp(280px,46vw,440px);height:clamp(140px,23vw,220px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:50% 50% 0 0/100% 100% 0 0;z-index:3;border:3px solid rgba(255,217,77,.9);border-bottom:none}
-.arch svg{position:absolute;left:50%;bottom:clamp(-10px,-1vw,-6px);transform:translateX(-50%);width:clamp(140px,26vw,210px);height:auto}
-.arch .suit{position:absolute;font-size:clamp(20px,3.4vw,30px);line-height:1;z-index:4}
+.arch{position:absolute;left:50%;top:30px;transform:translateX(-50%);width:clamp(200px,26vw,300px);height:clamp(60px,8vw,90px);background:linear-gradient(180deg,#243a5e,#16294a);border-radius:50% 50% 0 0/100% 100% 0 0;z-index:3;border:3px solid rgba(255,217,77,.9);border-bottom:none}
+.arch svg{position:absolute;left:50%;bottom:clamp(-10px,-1vw,-6px);transform:translateX(-50%);width:clamp(90px,16vw,130px);height:auto}
+.arch .suit{position:absolute;font-size:clamp(14px,2.2vw,20px);line-height:1;z-index:4}
 .arch .s-diamond{left:7%;top:52%;color:#f87171}
 .arch .s-spade{left:24%;top:10%;color:#fff}
 .arch .s-heart{right:20%;top:24%;color:#f87171}
 .arch .s-club{right:7%;top:52%;color:#fff}
-.brand{position:absolute;left:0;right:0;top:clamp(76px,12vw,120px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(32px,8.8vw,76px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
-.wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,45%);width:clamp(170px,26vw,240px);height:auto;z-index:1;opacity:.95}
+.brand{position:absolute;left:0;right:0;top:clamp(46px,7vw,64px);text-align:center;z-index:3;font-family:"Titan One","Arial Black",Arial,sans-serif;font-size:clamp(26px,4.8vw,48px);letter-spacing:clamp(1px,.4vw,3px);white-space:nowrap;background:linear-gradient(180deg,#fff 0%,#ffe98a 48%,#f5c542 100%);-webkit-background-clip:text;background-clip:text;color:transparent;filter:drop-shadow(0 3px 0 rgba(0,0,0,.6))}
+.wheel{position:absolute;left:50%;bottom:0;transform:translate(-50%,45%);width:clamp(110px,17vw,160px);height:auto;z-index:1;opacity:.95}
 /* Piled chip clusters at the bottom corners (reference): chips lean
    on each other, green / red / blue, with individual rotations set
    inline. Two rows deep on phones (so the pile stays clear of the
    centred wheel), one row at 500px and up. The pile sits 4px above
    the banner's bottom edge so no chip is ever clipped by it. */
-.chips{position:absolute;bottom:4px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-end;width:clamp(96px,22vw,280px)}.chips.left{left:8px}.chips.right{right:8px;justify-content:flex-end}.chips svg{height:auto;margin-left:clamp(-16px,-1.8vw,-10px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
+.chips{position:absolute;bottom:4px;z-index:2;display:flex;flex-wrap:wrap;align-items:flex-end;width:clamp(70px,14vw,190px)}.chips.left{left:8px}.chips.right{right:8px;justify-content:flex-end}.chips svg{height:auto;margin-left:clamp(-10px,-1.2vw,-6px);filter:drop-shadow(0 3px 3px rgba(0,0,0,.5))}.chips svg:first-child{margin-left:0}
 @media (min-width:500px){.chips{flex-wrap:nowrap}}
 /* The banner tagline "7 SANGAM • 7 CHETAK • 7 SUPER" was removed
    2026-11-29 at the user's request — no tagline in the banner any

@@ -219,19 +219,19 @@ export function EndingWorldBanner(props: {
             two rows deep, instead of the old single row of small
             chips. */}
         <div className="chips left" aria-hidden="true">
-          <svg style={{ width: "clamp(40px,7vw,84px)", transform: "rotate(-12deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(38px,6.6vw,78px)", transform: "rotate(8deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg style={{ width: "clamp(36px,6.2vw,72px)", transform: "rotate(-6deg)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
-          <svg style={{ width: "clamp(34px,6vw,68px)", transform: "rotate(14deg) translateY(-12px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(32px,5.6vw,62px)", transform: "rotate(-10deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg style={{ width: "clamp(30px,5.2vw,58px)", transform: "rotate(6deg) translateY(-6px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(26px,4.5vw,54px)", transform: "rotate(-12deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(25px,4.3vw,50px)", transform: "rotate(8deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(23px,4vw,46px)", transform: "rotate(-6deg)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(22px,3.9vw,44px)", transform: "rotate(14deg) translateY(-12px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(21px,3.6vw,40px)", transform: "rotate(-10deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(20px,3.4vw,38px)", transform: "rotate(6deg) translateY(-6px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
         </div>
         <div className="chips right" aria-hidden="true">
-          <svg style={{ width: "clamp(38px,6.6vw,78px)", transform: "rotate(10deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(36px,6.2vw,72px)", transform: "rotate(-8deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
-          <svg style={{ width: "clamp(40px,7vw,84px)", transform: "rotate(6deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
-          <svg style={{ width: "clamp(32px,5.6vw,62px)", transform: "rotate(-12deg) translateY(-10px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
-          <svg style={{ width: "clamp(34px,6vw,68px)", transform: "rotate(9deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(25px,4.3vw,50px)", transform: "rotate(10deg)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(23px,4vw,46px)", transform: "rotate(-8deg) translateY(-8px)" }} viewBox="0 0 70 70"><use href="#chip-blue" /></svg>
+          <svg style={{ width: "clamp(26px,4.5vw,54px)", transform: "rotate(6deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
+          <svg style={{ width: "clamp(21px,3.6vw,40px)", transform: "rotate(-12deg) translateY(-10px)" }} viewBox="0 0 70 70"><use href="#chip-green" /></svg>
+          <svg style={{ width: "clamp(22px,3.9vw,44px)", transform: "rotate(9deg)" }} viewBox="0 0 70 70"><use href="#chip-red" /></svg>
         </div>
         <div className="brand">ENDING WORLD</div>
       </div>
