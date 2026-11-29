@@ -1,7 +1,8 @@
 // ENDING WORLD banner + info strip — the regenerated preview's exact
 // layout (gold radial body, navy banner with card-suit arch, two red
-// dice, roulette wheel, poker chips, gradient ENDING WORLD title,
-// tagline, and the four live info boxes). Presentation only: every
+// dice, roulette wheel, poker chips, gradient ENDING WORLD title
+// (no banner tagline — removed 2026-11-29 at the user's request),
+// and the four live info boxes). Presentation only: every
 // value underneath is live server data passed in as props.
 // The approved spinning poker-table login animation is unchanged.
 import type { CSSProperties } from "react";
@@ -166,7 +167,6 @@ export function EndingWorldBanner(props: {
           <Dice />
         </div>
         <div className="brand">ENDING WORLD</div>
-        <div className="tagline">7 SANGAM &nbsp;•&nbsp; 7 CHETAK &nbsp;•&nbsp; 7 SUPER</div>
       </div>
 
       {!props.compact && (
