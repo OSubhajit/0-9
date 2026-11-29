@@ -52,6 +52,26 @@ function rateLimited(ip: string, action: string): boolean {
   rateLimitHits.set(key, hits);
   return hits.length > rateLimitMax;
 }
+// Strict limit for the console-password step only: the admin console
+// password is the single gate in front of the admin panel (in test mode
+// the OTP for any number, including the admin number, is shown on
+// screen by design), so guessing it is capped hard — 5 attempts per
+// 15 minutes per IP. On top of this, the handler itself destroys the
+// one-time grant after 5 wrong passwords, forcing a fresh OTP first.
+const STRICT_LIMITED_ACTIONS: Record<string, { windowMs: number; max: number }> = {
+  adminPasswordLogin: { windowMs: 15 * 60_000, max: 5 },
+};
+const strictLimitHits = new Map<string, number[]>();
+function strictLimited(ip: string, action: string): boolean {
+  const cfg = STRICT_LIMITED_ACTIONS[action];
+  if (!cfg) return false;
+  const now = Date.now();
+  const key = `${ip}:${action}`;
+  const hits = (strictLimitHits.get(key) ?? []).filter((t) => now - t < cfg.windowMs);
+  hits.push(now);
+  strictLimitHits.set(key, hits);
+  return hits.length > cfg.max;
+}
 const app = new Elysia()
   // CORS first, before every route, so preflight (OPTIONS) and error
   // responses both carry the CORS headers. @elysiajs/cors registers the
@@ -88,6 +108,15 @@ const app = new Elysia()
       if (rateLimited(ip, actionName)) {
         set.status = 429;
         return { error: "Too many requests. Please wait a minute and try again." };
+      }
+    }
+    if (STRICT_LIMITED_ACTIONS[actionName]) {
+      const ip = request.headers.get("x-forwarded-for")?.split(",")[0]?.trim()
+        || request.headers.get("cf-connecting-ip")
+        || "unknown";
+      if (strictLimited(ip, actionName)) {
+        set.status = 429;
+        return { error: "Too many attempts. Please wait 15 minutes and try again." };
       }
     }
     // Validation errors (bad body shape) are 400; handler failures

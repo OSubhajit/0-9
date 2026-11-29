@@ -21,10 +21,20 @@
 // database, so what happens on one side is exactly what the other side
 // sees.
 
-import { useState } from "react";
+import { lazy, Suspense, useState } from "react";
 import { PlayerApp } from "./player";
-import { AdminApp } from "./admin";
 import { ResultChartPage } from "./resultchart";
+
+// The admin console is NOT part of the player bundle: it loads as a
+// separate chunk only after the hidden entry unlocks it (OTP for the
+// admin number + console password). A player inspecting the initial
+// bundle therefore finds no admin UI code and no admin action calls in
+// it — the entry point itself (the post-OTP choice in the player login
+// flow) still has to live in the player code, because the server's
+// admin grant is answered there, but the console itself stays out.
+const AdminApp = lazy(() =>
+  import("./admin").then((m) => ({ default: m.AdminApp })),
+);
 
 export function App() {
   const [adminToken, setAdminToken] = useState("");
@@ -44,7 +54,13 @@ export function App() {
   return (
     <div>
       {adminToken ? (
-        <AdminApp token={adminToken} onExit={() => setAdminToken("")} />
+        <Suspense
+          fallback={
+            <div style={{ padding: 40, textAlign: "center" }}>Loading…</div>
+          }
+        >
+          <AdminApp token={adminToken} onExit={() => setAdminToken("")} />
+        </Suspense>
       ) : (
         <PlayerApp onAdminUnlocked={(t) => setAdminToken(t)} />
       )}
