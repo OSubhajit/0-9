@@ -1,0 +1,16 @@
+import { adminPollMs, statePollMs, walletPollMs } from "../src/polling";
+let passed=0, failed=0;
+const check=(name:string,ok:boolean)=>{ if(ok){passed++;console.log(`PASS ${name}`)} else {failed++;console.error(`FAIL ${name}`)} };
+check("hidden state polling paused", statePollMs({phase:"betting",visible:false})===false);
+check("closed polling 30s", statePollMs({phase:"closed"})===30000);
+check("locked polling 1s", statePollMs({phase:"locked"})===1000);
+check("near draw polling 1s", statePollMs({phase:"betting",drawAt:240000,serverNow:0})===1000);
+check("mid draw polling 3s", statePollMs({phase:"betting",drawAt:600000,serverNow:0})===3000);
+check("early draw polling 5s", statePollMs({phase:"betting",drawAt:1800000,serverNow:0})===5000);
+check("failure backoff", statePollMs({phase:"betting",failureCount:3})===8000);
+check("wallet idle 15s", walletPollMs({})===15000);
+check("wallet processing 3s", walletPollMs({hasProcessingClaim:true})===3000);
+check("admin 10s", adminPollMs({})===10000);
+check("admin hidden paused", adminPollMs({visible:false})===false);
+console.log(`Polling tests: ${passed} passed, ${failed} failed`);
+process.exit(failed?1:0);

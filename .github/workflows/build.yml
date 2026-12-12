@@ -1,11 +1,11 @@
 name: Build verification
 on:
   push:
-    branches: [deployment/postgres-migration]
+    branches: [main, "fix/**", "feature/**"]
   pull_request:
     branches: [main]
 permissions:
-  contents: write
+  contents: read
 jobs:
   build:
     runs-on: ubuntu-latest
@@ -14,50 +14,74 @@ jobs:
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - run: bun install
-      - name: Commit refreshed Bun lockfile
-        run: |
-          if ! git diff --quiet -- bun.lock; then
-            git config user.name "github-actions[bot]"
-            git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
-            git add bun.lock
-            git commit -m "chore: refresh Bun lockfile"
-            git push
-          fi
+      - run: bun install --frozen-lockfile
       - run: bun run typecheck
       - run: bun run build
-
-  api-smoke:
+        env:
+          VITE_API_URL: https://example.invalid
+      - name: Frontend bundle secret scan
+        run: |
+          if grep -rE "ADMIN_PASSWORD|DATABASE_URL|AUTH_OTP_SECRET|postgres://" client/dist/assets/index-*.js; then
+            echo "Secret marker found in player bundle" >&2
+            exit 1
+          fi
+      - run: bun run test:admin-claims-ui
+      - run: bun run test:polling
+  api-tests:
     runs-on: ubuntu-latest
     services:
       postgres:
         image: postgres:16
         env:
           POSTGRES_USER: postgres
-          POSTGRES_PASSWORD: postgres
-          POSTGRES_DB: number_game
+          POSTGRES_PASSWORD: ci-test-only
+          POSTGRES_DB: number_game_atomic_test
         ports:
           - 5432:5432
         options: >-
-          --health-cmd "pg_isready -U postgres -d number_game"
+          --health-cmd "pg_isready -U postgres -d number_game_atomic_test"
           --health-interval 5s
           --health-timeout 5s
           --health-retries 10
     env:
-      DATABASE_URL: postgresql://postgres:postgres@localhost:5432/number_game
+      DATABASE_URL: postgresql://postgres:ci-test-only@localhost:5432/number_game_atomic_test
       ADMIN_PHONE: "9999999999"
-      ADMIN_PASSWORD: "ci-only-test-password"
+      ADMIN_PASSWORD: ci-test-only-password
+      AUTH_OTP_SECRET: ci-test-only-otp-secret
       CORS_ORIGIN: http://localhost:5173
     steps:
       - uses: actions/checkout@v4
       - uses: oven-sh/setup-bun@v2
         with:
           bun-version: 1.4.5
-      - run: bun install
-      - name: Apply PostgreSQL migrations
-        run: bun run db:migrate
-      - name: Start API and check health endpoint
+      - run: bun install --frozen-lockfile
+      - name: Migration execution tests
+        run: bun run server/test/migration-execution.test.ts
+      - name: Database integrity tests
+        run: bun run server/test/database-integrity.test.ts
+      - name: Auth security tests
+        run: bun run server/test/auth-security.test.ts
+      - name: Claim atomicity tests
+        run: bun run server/test/claim-atomicity.test.ts
+      - name: Wallet concurrency tests
+        run: bun run server/test/wallet-concurrency.test.ts
+      - name: Atomic draw-lock tests
+        run: bun run server/test/atomic-draw-lock.test.ts
+      - name: API reliability tests
+        run: bun run server/test/api-reliability.test.ts
+      - name: OTP display mode tests
+        run: bun run server/test/otp-display-mode.test.ts
+      - name: Config validation tests
+        run: bun run server/test/config-validation.test.ts
+      - name: Withdrawal receipt tests
+        run: bun run server/test/withdrawal-receipt.test.ts
+      - name: Withdrawal adversarial tests
+        run: bun run server/test/withdrawal-adversarial.test.ts
+      - name: Staging E2E tests
+        run: bun run server/test/staging-e2e.test.ts
+      - name: Release migration + API health smoke
         run: |
+          bun run db:migrate:release
           bun run server/src/index.ts > /tmp/number-game-api.log 2>&1 &
           for attempt in {1..20}; do
             if curl --fail --silent http://127.0.0.1:3000/health; then
