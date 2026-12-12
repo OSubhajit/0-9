@@ -4,6 +4,13 @@ type RequestOf<K extends ActionName> = (typeof Actions)[K] extends { request: { 
 type ResponseOf<K extends ActionName> = (typeof Actions)[K] extends { response: { _output: infer T } } ? T : never;
 let API_URL = String((import.meta as any).env?.VITE_API_URL ?? "");
 while (API_URL.endsWith("/")) API_URL = API_URL.slice(0, -1);
+// Temporary shim (2026-12-09): the Railway service was renamed, so the
+// stale VITE_API_URL value below no longer resolves. Rewrite only that
+// exact value; a correctly set VITE_API_URL is untouched. Remove this
+// once VITE_API_URL is corrected in Vercel and the site is redeployed.
+if (API_URL === "https://0-9-production.up.railway.app") {
+  API_URL = "https://endingworldlottery.up.railway.app";
+}
 // Fail loudly instead of silently calling the same origin: with an empty
 // VITE_API_URL every action used to POST to Vercel itself, 404, and surface
 // only as the generic "The request could not be completed." VITE_API_URL
