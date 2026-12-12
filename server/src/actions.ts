@@ -41,10 +41,11 @@
 //   players see the swapped round as a plain result. No swap entered →
 //   auto logic applies.
 // - Admin balance edits (test mode): an admin may ADD to, or SET, a
-//   player's Deposit Amount — single player or the same amount added to
-//   ALL players. Every edit is recorded in walletTxns (kind
-//   "admin_adjust") and in the balanceAdjustments audit table, and the
-//   player is notified in-app. Winning Amount is never edited directly.
+//   player's Deposit Amount or Winning Amount — single player or the
+//   same amount for selected players. Every edit is recorded in
+//   walletTxns (kind "admin_adjust") and in the balanceAdjustments
+//   audit table with the amount type and previous/new value, and the
+//   player is notified in-app.
 // - QR test payments (test mode): every player has a demo QR code that
 //   encodes their test pay string (UPI ID when set, otherwise their
 //   mobile number). Scanning it (camera, with manual entry as fallback)
@@ -171,6 +172,7 @@ const CLAIM_MIN_WINNING = 150;
 const DEFAULT_CLAIM_LIMIT = 5;
 const CLAIM_WINDOW_MS = 12 * 60 * 60_000;
 const ADMIN_SESSION_TTL_MS = 12 * 60 * 60_000;
+const PLAYER_SESSION_TTL_MS = 30 * 24 * 60 * 60_000;
 // A player counts as online (watching) in the admin console while one
 // of their sessions was seen inside this window.
 const ONLINE_WINDOW_MS = 5 * 60_000;
@@ -646,7 +648,7 @@ async function userForToken(
   // Player sessions expire 30 days after creation. Previously they never
   // expired, so a leaked token was valid forever. Admin sessions have
   // their own 12h expiry in requireAdmin.
-  if (Date.now() - session.createdAt > 30 * 24 * 60 * 60_000) return null;
+  if (Date.now() - session.createdAt > PLAYER_SESSION_TTL_MS) return null;
   const urows = await db
     .select()
     .from(schema.users)
@@ -992,6 +994,8 @@ const roundHistoryShape = z.object({
   totalEntries: z.number(),
   totalPool: z.number(),
   payoutTotal: z.number(),
+  startsAt: z.number(),
+  drawAt: z.number(),
   settledAt: z.number().nullable(),
 });
 
@@ -1020,6 +1024,8 @@ async function roundHistoryRow(
     totalEntries: round.totalEntries,
     totalPool: round.totalPool,
     payoutTotal: round.payoutTotal,
+    startsAt: round.startsAt,
+    drawAt: drawAtOf(round),
     settledAt: round.settledAt,
   };
 }
@@ -2283,9 +2289,15 @@ export const Actions = {
       totals: z.object({
         userCount: z.number(),
         walletTotal: z.number(),
+        depositHeld: z.number(),
+        winningHeld: z.number(),
         roundsSettled: z.number(),
         totalPoolAllTime: z.number(),
         totalPayoutAllTime: z.number(),
+        todayPool: z.number(),
+        todayPayout: z.number(),
+        todayHouse: z.number(),
+        finishedDrawsToday: z.number(),
         pendingWithdrawals: z.number(),
         pendingWithdrawalAmount: z.number(),
       }),
@@ -2311,6 +2323,8 @@ export const Actions = {
           totalPool: z.number(),
           winnersCount: z.number(),
           payoutTotal: z.number(),
+          startsAt: z.number(),
+          drawAt: z.number(),
           settledAt: z.number().nullable(),
         }),
       ),
@@ -2345,7 +2359,9 @@ export const Actions = {
       broadcasts: z.array(
         z.object({
           id: z.number(),
+          title: z.string(),
           message: z.string(),
+          audience: z.enum(["all", "logged_in", "winning"]),
           recipientCount: z.number(),
           createdAt: z.number(),
         }),
@@ -2369,10 +2385,44 @@ export const Actions = {
           userId: z.number(),
           phone: z.string(),
           name: z.string(),
+          amountType: z.enum(["deposit", "winning"]),
           mode: z.enum(["add", "set"]),
           amount: z.number(),
+          previousAmount: z.number(),
+          newAmount: z.number(),
           previousDeposit: z.number(),
           newDeposit: z.number(),
+          note: z.string(),
+          ref: z.string(),
+          createdAt: z.number(),
+        }),
+      ),
+      recentBets: z.array(
+        z.object({
+          id: z.number(),
+          userId: z.number(),
+          phone: z.string(),
+          name: z.string(),
+          game: gameShape,
+          roundId: z.number(),
+          digit: z.number(),
+          stake: z.number(),
+          roundStatus: z.string(),
+          finalDigit: z.number().nullable(),
+          createdAt: z.number(),
+        }),
+      ),
+      recentWalletTxns: z.array(
+        z.object({
+          id: z.number(),
+          userId: z.number(),
+          phone: z.string(),
+          name: z.string(),
+          kind: z.string(),
+          amount: z.number(),
+          balanceAfter: z.number(),
+          depositAfter: z.number(),
+          winningAfter: z.number(),
           note: z.string(),
           ref: z.string(),
           createdAt: z.number(),
@@ -2624,6 +2674,8 @@ export const Actions = {
         totalPool: number;
         winnersCount: number;
         payoutTotal: number;
+        startsAt: number;
+        drawAt: number;
         settledAt: number | null;
       }[] = [];
 
@@ -2649,6 +2701,8 @@ export const Actions = {
           totalPool: r.totalPool,
           winnersCount,
           payoutTotal: r.payoutTotal,
+          startsAt: r.startsAt,
+          drawAt: drawAtOf(r),
           settledAt: r.settledAt,
         });
       }
@@ -2671,13 +2725,95 @@ export const Actions = {
           userId: a.userId,
           phone: u?.phone ?? "",
           name: u?.name ?? "",
+          amountType: a.amountType as "deposit" | "winning",
           mode: a.mode as "add" | "set",
           amount: a.amount,
+          previousAmount: a.previousAmount,
+          newAmount: a.newAmount,
           previousDeposit: a.previousDeposit,
           newDeposit: a.newDeposit,
           note: a.note,
           ref: a.ref,
           createdAt: a.createdAt,
+        };
+      });
+
+      const walletAgg = await db
+        .select({
+          depositHeld: sql<number>`coalesce(sum(${schema.users.depositBalance}), 0)::int`,
+          winningHeld: sql<number>`coalesce(sum(${schema.users.winningBalance}), 0)::int`,
+        })
+        .from(schema.users);
+      const todayParts = istParts(now);
+      const todayDayStartUtc =
+        Date.UTC(todayParts.y, todayParts.m, todayParts.d) - IST_OFFSET_MS;
+      const todaySlotStarts: number[] = [];
+      for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+        todaySlotStarts.push(todayDayStartUtc + (min - 27) * 60_000);
+      }
+      const todayRounds = await db
+        .select()
+        .from(schema.rounds)
+        .where(
+          and(
+            eq(schema.rounds.status, "settled"),
+            inArray(schema.rounds.startsAt, todaySlotStarts),
+          ),
+        );
+      const todayPool = todayRounds.reduce((a, r) => a + r.totalPool, 0);
+      const todayPayout = todayRounds.reduce((a, r) => a + r.payoutTotal, 0);
+      const finishedDrawsToday = new Set(todayRounds.map((r) => r.startsAt)).size;
+
+      const recentBetRows = await db
+        .select()
+        .from(schema.bets)
+        .where(ne(schema.bets.isCrowd, 1))
+        .orderBy(desc(schema.bets.id))
+        .limit(25);
+      const recentBets = [];
+      for (const b of recentBetRows) {
+        if (b.userId === null) continue;
+        const u = allUsers.find((x) => x.id === b.userId);
+        const rrows = await db
+          .select()
+          .from(schema.rounds)
+          .where(eq(schema.rounds.id, b.roundId))
+          .limit(1);
+        const round = rrows[0];
+        recentBets.push({
+          id: b.id,
+          userId: b.userId,
+          phone: u?.phone ?? "",
+          name: u?.name ?? "",
+          game: b.game as GameId,
+          roundId: b.roundId,
+          digit: b.digit,
+          stake: b.stake,
+          roundStatus: round?.status ?? "",
+          finalDigit: round?.finalDigit ?? null,
+          createdAt: b.createdAt,
+        });
+      }
+      const recentWalletRows = await db
+        .select()
+        .from(schema.walletTxns)
+        .orderBy(desc(schema.walletTxns.id))
+        .limit(25);
+      const recentWalletTxns = recentWalletRows.map((t) => {
+        const u = allUsers.find((x) => x.id === t.userId);
+        return {
+          id: t.id,
+          userId: t.userId,
+          phone: u?.phone ?? "",
+          name: u?.name ?? "",
+          kind: t.kind,
+          amount: t.amount,
+          balanceAfter: t.balanceAfter,
+          depositAfter: t.depositAfter,
+          winningAfter: t.winningAfter,
+          note: t.note,
+          ref: t.ref,
+          createdAt: t.createdAt,
         };
       });
 
@@ -2699,14 +2835,18 @@ export const Actions = {
           createdAt: l.createdAt,
         })),
         totals: {
-          userCount: allUsers.length,
-          walletTotal: allUsers.reduce(
-            (a, u) => a + u.depositBalance + u.winningBalance,
-            0,
-          ),
+          userCount: registeredUsersTotal,
+          walletTotal:
+            (walletAgg[0]?.depositHeld ?? 0) + (walletAgg[0]?.winningHeld ?? 0),
+          depositHeld: walletAgg[0]?.depositHeld ?? 0,
+          winningHeld: walletAgg[0]?.winningHeld ?? 0,
           roundsSettled: agg.rounds,
           totalPoolAllTime: agg.pool,
           totalPayoutAllTime: agg.payout,
+          todayPool,
+          todayPayout,
+          todayHouse: todayPool - todayPayout,
+          finishedDrawsToday,
           pendingWithdrawals: pending.length,
           pendingWithdrawalAmount: pending.reduce((a, w) => a + w.amount, 0),
         },
@@ -2732,12 +2872,16 @@ export const Actions = {
         users: userRows,
         broadcasts: broadcastRows.map((b) => ({
           id: b.id,
+          title: b.title,
           message: b.message,
+          audience: b.audience as "all" | "logged_in" | "winning",
           recipientCount: b.recipientCount,
           createdAt: b.createdAt,
         })),
         withdrawals: withdrawalRows,
         balanceAdjustments,
+        recentBets,
+        recentWalletTxns,
       };
     },
   }),
@@ -2792,6 +2936,7 @@ export const Actions = {
         z.object({
           id: z.number(),
           roundId: z.number(),
+          game: gameShape,
           digit: z.number(),
           stake: z.number(),
           createdAt: z.number(),
@@ -2803,7 +2948,10 @@ export const Actions = {
           kind: z.string(),
           amount: z.number(),
           balanceAfter: z.number(),
+          depositAfter: z.number(),
+          winningAfter: z.number(),
           note: z.string(),
+          ref: z.string(),
           createdAt: z.number(),
         }),
       ),
@@ -2819,8 +2967,11 @@ export const Actions = {
       balanceAdjustHistory: z.array(
         z.object({
           id: z.number(),
+          amountType: z.enum(["deposit", "winning"]),
           mode: z.enum(["add", "set"]),
           amount: z.number(),
+          previousAmount: z.number(),
+          newAmount: z.number(),
           previousDeposit: z.number(),
           newDeposit: z.number(),
           note: z.string(),
@@ -2945,6 +3096,7 @@ export const Actions = {
         recentBets: ub.slice(0, 15).map((b) => ({
           id: b.id,
           roundId: b.roundId,
+          game: b.game as GameId,
           digit: b.digit,
           stake: b.stake,
           createdAt: b.createdAt,
@@ -2954,7 +3106,10 @@ export const Actions = {
           kind: t.kind,
           amount: t.amount,
           balanceAfter: t.balanceAfter,
+          depositAfter: t.depositAfter,
+          winningAfter: t.winningAfter,
           note: t.note,
+          ref: t.ref,
           createdAt: t.createdAt,
         })),
         recentWithdrawals: wds.map((w) => ({
@@ -2966,8 +3121,11 @@ export const Actions = {
         })),
         balanceAdjustHistory: adjustHistory.map((a) => ({
           id: a.id,
+          amountType: a.amountType as "deposit" | "winning",
           mode: a.mode as "add" | "set",
           amount: a.amount,
+          previousAmount: a.previousAmount,
+          newAmount: a.newAmount,
           previousDeposit: a.previousDeposit,
           newDeposit: a.newDeposit,
           note: a.note,
@@ -2980,49 +3138,96 @@ export const Actions = {
 
   sendBroadcast: defineAction({
     description:
-      "Admin: sends one in-app notification with the given message to every registered user in the shared database (it appears in each player's Notifications tab) and records the send in the broadcast history. Test mode: in-app only, no SMS. Requires an admin session.",
+      "Admin: sends one in-app notification to a selected audience and records title, message, audience and recipient count in broadcast history. Audiences: all registered players; logged_in players with a valid player session seen inside the 5-minute live-presence window or a real entry in the current draw; winning players whose Winning Amount is more than ₹0. Title defaults to 'Message from the game team' and audience defaults to all for backward compatibility. Test mode: in-app only, no SMS. Requires an admin session.",
     request: z.object({
       token: z.string().min(1),
+      title: z
+        .string()
+        .trim()
+        .min(1, "Write a title for the broadcast")
+        .max(120)
+        .default("Message from the game team"),
       message: z
         .string()
         .trim()
-        .min(1, "Write a message to send to all users")
+        .min(1, "Write a message to send")
         .max(500),
+      audience: z.enum(["all", "logged_in", "winning"]).default("all"),
     }),
     response: z.object({
       ok: z.literal(true),
       recipients: z.number(),
+      audience: z.enum(["all", "logged_in", "winning"]),
+      title: z.string(),
     }),
-    async handler(ctx, args): Promise<{ ok: true; recipients: number }> {
+    async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       await requireAdmin(db, args.token);
       const now = Date.now();
       const allUsers = await db.select().from(schema.users);
-      if (allUsers.length === 0) {
-        throw new Error(
-          "No registered users yet — there is nobody to send the notification to.",
-        );
+      let recipients = allUsers;
+      if (args.audience === "winning") {
+        recipients = allUsers.filter((u) => u.winningBalance > 0);
+      } else if (args.audience === "logged_in") {
+        // Established live-presence definition: a valid (not expired)
+        // player session seen inside ONLINE_WINDOW_MS, or a real entry
+        // in the current draw (the same online set getAdminState uses).
+        const sync = await syncRounds(db, now);
+        const currentRoundIds = sync.rounds.map((r) => r.id);
+        const recentSessions = await db
+          .select()
+          .from(schema.sessions)
+          .where(
+            and(
+              gte(schema.sessions.lastSeenAt, now - ONLINE_WINDOW_MS),
+              gt(schema.sessions.createdAt, now - PLAYER_SESSION_TTL_MS),
+            ),
+          );
+        const loggedInIds = new Set(recentSessions.map((x) => x.userId));
+        if (currentRoundIds.length > 0) {
+          const currentBets = await db
+            .select()
+            .from(schema.bets)
+            .where(
+              and(
+                inArray(schema.bets.roundId, currentRoundIds),
+                ne(schema.bets.isCrowd, 1),
+                lte(schema.bets.createdAt, now),
+              ),
+            );
+          for (const b of currentBets) {
+            if (b.userId !== null) loggedInIds.add(b.userId);
+          }
+        }
+        recipients = allUsers.filter((u) => loggedInIds.has(u.id));
       }
-      const stmts: any[] = allUsers.map((u) =>
+      const stmts: any[] = recipients.map((u) =>
         db.insert(schema.notifications).values({
           userId: u.id,
           kind: "broadcast",
-          title: "Message from the game team",
+          title: args.title,
           body: args.message,
           createdAt: now,
         }),
       );
       stmts.push(
         db.insert(schema.broadcasts).values({
+          title: args.title,
           message: args.message,
-          recipientCount: allUsers.length,
+          audience: args.audience,
+          recipientCount: recipients.length,
           createdAt: now,
         }),
       );
       const [first, ...rest] = stmts;
       if (first) await db.batch([first, ...rest]);
       ctx.invalidateQueries();
-      return { ok: true, recipients: allUsers.length };
+      return {
+        ok: true as const,
+        recipients: recipients.length,
+        audience: args.audience,
+        title: args.title,
+      };
     },
   }),
 
@@ -3182,12 +3387,13 @@ export const Actions = {
 
   adjustBalance: defineAction({
     description:
-      "Admin: adds an amount to, or sets, the Deposit Amount of one or more selected players at once (same amount added to ALL selected players in bulk). Only Deposit Amount is adjustable — Winning Amount is never edited directly. Every adjustment is recorded in walletTxns (kind admin_adjust) and in the balanceAdjustments audit table (previous/new Deposit Amount, mode, note, time), and each affected player gets an in-app notification. Per-adjustment cap ₹50,000. Requires an admin session.",
+      "Admin: adds an amount to, or sets, one selected wallet amount for one or more players. amountType is deposit or winning and defaults to deposit for backward compatibility. Amount is a whole number from ₹0 to ₹50,000; add requires at least ₹1 and set may be ₹0. Every adjustment updates only the selected wallet, records walletTxns (kind admin_adjust) with split running balances, records balanceAdjustments with amount type and previous/new amount, and notifies each affected player. Requires an admin session.",
     request: z.object({
       token: z.string().min(1),
       userIds: z
         .array(z.number().int().positive())
         .min(1, "Select at least one user"),
+      amountType: z.enum(["deposit", "winning"]).default("deposit"),
       mode: z.enum(["add", "set"]),
       amount: z
         .number()
@@ -3199,6 +3405,7 @@ export const Actions = {
     response: z.object({
       ok: z.literal(true),
       updated: z.number(),
+      amountType: z.enum(["deposit", "winning"]),
       mode: z.enum(["add", "set"]),
       amount: z.number(),
       adjustments: z.array(
@@ -3206,8 +3413,13 @@ export const Actions = {
           userId: z.number(),
           phone: z.string(),
           name: z.string(),
+          amountType: z.enum(["deposit", "winning"]),
+          previousAmount: z.number(),
+          newAmount: z.number(),
           previousDeposit: z.number(),
           newDeposit: z.number(),
+          previousWinning: z.number(),
+          newWinning: z.number(),
         }),
       ),
     }),
@@ -3225,9 +3437,16 @@ export const Actions = {
         userId: number;
         phone: string;
         name: string;
+        amountType: "deposit" | "winning";
+        previousAmount: number;
+        newAmount: number;
         previousDeposit: number;
         newDeposit: number;
+        previousWinning: number;
+        newWinning: number;
       }[] = [];
+      const amountLabel =
+        args.amountType === "deposit" ? "Deposit Amount" : "Winning Amount";
       for (const userId of uniqueIds) {
         const rows = await db
           .select()
@@ -3237,21 +3456,40 @@ export const Actions = {
         const user = rows[0];
         if (!user) continue;
         const previousDeposit = user.depositBalance;
+        const previousWinning = user.winningBalance;
+        const previousAmount =
+          args.amountType === "deposit" ? previousDeposit : previousWinning;
+        const newAmount =
+          args.mode === "add" ? previousAmount + args.amount : args.amount;
+        if (newAmount < 0) {
+          throw new Error(`${amountLabel} cannot become negative.`);
+        }
         const newDeposit =
-          args.mode === "add" ? previousDeposit + args.amount : args.amount;
-        const delta = newDeposit - previousDeposit;
-        const newBalance = newDeposit + user.winningBalance;
+          args.amountType === "deposit" ? newAmount : previousDeposit;
+        const newWinning =
+          args.amountType === "winning" ? newAmount : previousWinning;
+        const delta = newAmount - previousAmount;
+        const newBalance = newDeposit + newWinning;
         adjustments.push({
           userId: user.id,
           phone: user.phone,
           name: user.name,
+          amountType: args.amountType,
+          previousAmount,
+          newAmount,
           previousDeposit,
           newDeposit,
+          previousWinning,
+          newWinning,
         });
         stmts.push(
           db
             .update(schema.users)
-            .set({ depositBalance: newDeposit, balance: newBalance })
+            .set({
+              depositBalance: newDeposit,
+              winningBalance: newWinning,
+              balance: newBalance,
+            })
             .where(eq(schema.users.id, user.id)),
           db.insert(schema.walletTxns).values({
             userId: user.id,
@@ -3259,18 +3497,21 @@ export const Actions = {
             amount: delta,
             balanceAfter: newBalance,
             depositAfter: newDeposit,
-            winningAfter: user.winningBalance,
+            winningAfter: newWinning,
             ref,
             note:
               args.mode === "add"
-                ? `₹${args.amount} was added to your Deposit Amount (was ₹${previousDeposit}, now ₹${newDeposit}).${args.note ? ` Note: ${args.note}` : ""}`
-                : `Your Deposit Amount was set to ₹${newDeposit} (was ₹${previousDeposit}).${args.note ? ` Note: ${args.note}` : ""}`,
+                ? `₹${args.amount} was added to your ${amountLabel} (was ₹${previousAmount}, now ₹${newAmount}).${args.note ? ` Note: ${args.note}` : ""}`
+                : `Your ${amountLabel} was set to ₹${newAmount} (was ₹${previousAmount}).${args.note ? ` Note: ${args.note}` : ""}`,
             createdAt: now,
           }),
           db.insert(schema.balanceAdjustments).values({
             userId: user.id,
+            amountType: args.amountType,
             mode: args.mode,
             amount: args.amount,
+            previousAmount,
+            newAmount,
             previousDeposit,
             newDeposit,
             note: args.note,
@@ -3282,11 +3523,11 @@ export const Actions = {
             user.id,
             "account",
             args.mode === "add"
-              ? `₹${args.amount} added to your Deposit Amount`
-              : `Your Deposit Amount set to ₹${newDeposit}`,
+              ? `₹${args.amount} added to your ${amountLabel}`
+              : `Your ${amountLabel} set to ₹${newAmount}`,
             args.mode === "add"
-              ? `Your Deposit Amount went from ₹${previousDeposit} to ₹${newDeposit}.`
-              : `Your Deposit Amount is now ₹${newDeposit} (was ₹${previousDeposit}).`,
+              ? `Your ${amountLabel} went from ₹${previousAmount} to ₹${newAmount}.`
+              : `Your ${amountLabel} is now ₹${newAmount} (was ₹${previousAmount}).`,
             now,
           ),
         );
@@ -3300,6 +3541,7 @@ export const Actions = {
       return {
         ok: true as const,
         updated: adjustments.length,
+        amountType: args.amountType,
         mode: args.mode,
         amount: args.amount,
         adjustments,
@@ -3542,8 +3784,11 @@ export const Actions = {
         }),
         db.insert(schema.balanceAdjustments).values({
           userId: recipient.id,
+          amountType: "deposit",
           mode: "add",
           amount: args.amount,
+          previousAmount: recipient.depositBalance,
+          newAmount: newDeposit,
           previousDeposit: recipient.depositBalance,
           newDeposit,
           note: "QR test send from admin",

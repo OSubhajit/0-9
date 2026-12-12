@@ -801,3 +801,38 @@ button.rc-picker-title{cursor:pointer}
 .player-root .acct-rows > div:nth-child(even) { background: #fff8e1; }
 .player-root .acct-rows dt { font-size: 11px; letter-spacing: .1em; font-weight: 800; color: #5a6478; }
 .player-root .acct-rows dd { font-family: ui-monospace, "SF Mono", SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace; font-variant-numeric: tabular-nums; font-size: 14px; font-weight: 700; text-align: right; margin: 0; }
+
+/* New production admin panel: scoped so player layout is untouched. */
+.admin-panel{max-width:1180px;margin:0 auto;color:#1a2340}
+.admin-panel .admin-top{display:flex;align-items:center;justify-content:space-between;gap:12px;margin:0 auto 10px;color:#422006}
+.admin-panel .admin-top p{margin:0;font-size:12px;font-weight:900;letter-spacing:.18em;text-transform:uppercase}
+.admin-panel .admin-board{background:#1e3a8a;border:3px solid #0f2040;border-radius:10px;box-shadow:0 14px 36px rgba(0,0,0,.4);overflow:hidden}
+.admin-panel .admin-head{background:#16337a;color:#ffd94d;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;padding:13px 18px;font-family:"Titan One","Arial Black",Arial,sans-serif;letter-spacing:1px;font-size:clamp(16px,2.4vw,21px)}
+.admin-panel .admin-head .sub{font-family:Arial,sans-serif;letter-spacing:0;font-size:12.5px;color:#dbeafe;font-weight:700}
+.admin-panel .admin-nav{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px;padding:12px;background:#13294d;border-top:3px solid #ffd700}
+.admin-panel .admin-nav button{min-width:0;border:2px solid #ffedd5;border-radius:9px;background:linear-gradient(180deg,#fb923c,#f97316);color:#231303;font-weight:900;padding:10px 8px;cursor:pointer;box-shadow:0 3px 0 rgba(0,0,0,.45)}
+.admin-panel .admin-nav button[aria-pressed="true"]{background:linear-gradient(180deg,#fff176,#ffcf00);border-color:#fff7cc;outline:3px solid rgba(255,215,0,.45)}
+.admin-panel .admin-page{background:#fffdf4;padding:clamp(14px,2.5vw,22px);min-height:520px}
+.admin-panel .admin-page h1{margin:0 0 6px;font-family:"Titan One","Arial Black",Arial,sans-serif;font-weight:400;color:#16337a;font-size:clamp(22px,4vw,32px);letter-spacing:.03em}
+.admin-panel .admin-page h2{margin:0 0 10px;color:#16337a;font-size:18px}
+.admin-panel .admin-page h3{margin:0 0 8px;color:#16337a;font-size:15px}
+.admin-panel .lead{color:#475569;line-height:1.55;margin:0 0 16px}
+.admin-panel .grid{display:grid;gap:14px}.admin-panel .grid.two{grid-template-columns:repeat(2,minmax(0,1fr))}.admin-panel .grid.three{grid-template-columns:repeat(3,minmax(0,1fr))}.admin-panel .grid.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.admin-panel .card{background:#fff;border:2px solid #f0d48a;border-radius:12px;padding:16px;min-width:0;box-shadow:0 4px 14px rgba(30,58,138,.08)}
+.admin-panel .card.navy{background:#16337a;color:#eff6ff;border-color:#ffd700}.admin-panel .card.navy h2,.admin-panel .card.navy h3{color:#ffd94d}
+.admin-panel .stat{font-size:clamp(22px,4vw,34px);font-weight:900;color:#16337a;font-variant-numeric:tabular-nums}.admin-panel .card.navy .stat{color:#fff}
+.admin-panel .label{font-size:11px;font-weight:900;letter-spacing:.08em;text-transform:uppercase;color:#64748b}.admin-panel .card.navy .label{color:#bfdbfe}
+.admin-panel .kv{display:flex;justify-content:space-between;gap:14px;padding:7px 0;border-bottom:1px dashed #e2e8f0;font-size:14px}.admin-panel .kv:last-child{border-bottom:none}.admin-panel .kv b{text-align:right;font-variant-numeric:tabular-nums;color:#16337a}
+.admin-panel .card.navy .kv{border-color:rgba(255,255,255,.22)}.admin-panel .card.navy .kv b{color:#fff}
+.admin-panel .table-wrap{overflow-x:auto;border:1px solid #f0d48a;border-radius:10px;background:#fff}
+.admin-panel table{border-collapse:collapse;width:100%;font-size:14px}.admin-panel th{background:#16337a;color:#fff;padding:9px 8px;text-align:left;white-space:nowrap}.admin-panel td{padding:8px;border-bottom:1px solid #e5e7eb;vertical-align:top}.admin-panel tr:last-child td{border-bottom:none}
+.admin-panel .digits{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:6px}.admin-panel .digit{border:2px solid #f0d48a;border-radius:9px;padding:8px 3px;text-align:center;background:#fffbeb;min-width:0}.admin-panel .digit.projected{border-color:#16a34a;background:#dcfce7}.admin-panel .digit.swapped{border-color:#dc2626;background:#fee2e2}.admin-panel .digit .d{font-size:20px;font-weight:900}.admin-panel .digit .c{font-size:11px;color:#475569;line-height:1.35}
+.admin-panel .game-title{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:10px}.admin-panel .game-pill{color:#fff;border-radius:999px;padding:6px 11px;font-weight:900}.admin-panel .game-pill.sangam{background:#e60023}.admin-panel .game-pill.chetak{background:#84cc16;color:#111}.admin-panel .game-pill.super{background:#2563eb}
+.admin-panel label{display:block;font-size:12px;font-weight:900;letter-spacing:.04em;color:#334155;margin:12px 0 5px}.admin-panel input,.admin-panel select,.admin-panel textarea{width:100%;border:2px solid #cbd5e1;border-radius:8px;padding:10px;background:#fff;color:#111;font:inherit}.admin-panel textarea{resize:vertical}.admin-panel input:focus,.admin-panel select:focus,.admin-panel textarea:focus{outline:3px solid #ffd700;border-color:#16337a}
+.admin-panel .btn{border:2px solid #9a3412;border-radius:9px;background:linear-gradient(180deg,#fb923c,#f97316);color:#231303;font-weight:900;padding:11px 16px;cursor:pointer}.admin-panel .btn:disabled{opacity:.5;cursor:not-allowed}.admin-panel .btn.secondary{background:#fff;color:#16337a;border-color:#16337a}.admin-panel .btn.gold{background:linear-gradient(180deg,#fff176,#ffcf00);border-color:#92400e}.admin-panel .btn.danger{background:#fff;color:#b91c1c;border-color:#b91c1c}
+.admin-panel .actions{display:flex;gap:9px;flex-wrap:wrap;margin-top:14px}.admin-panel .notice{margin:12px;background:#ecfdf5;border:2px solid #16a34a;color:#14532d;border-radius:10px;padding:11px 14px;font-weight:800;display:flex;justify-content:space-between;gap:12px}.admin-panel .notice.error{background:#fef2f2;border-color:#dc2626;color:#7f1d1d}.admin-panel .notice button{border:none;background:transparent;font-weight:900;cursor:pointer;color:inherit}
+.admin-panel .muted{color:#64748b}.admin-panel .small{font-size:12.5px}.admin-panel .status{display:inline-block;border-radius:999px;padding:3px 8px;font-size:11px;font-weight:900;background:#e2e8f0;color:#334155}.admin-panel .status.playing{background:#dcfce7;color:#166534}.admin-panel .status.watching{background:#fef9c3;color:#854d0e}.admin-panel .status.offline{background:#f1f5f9;color:#64748b}
+.admin-panel .user-row{cursor:pointer}.admin-panel .user-row:hover{background:#fffbeb}.admin-panel .bar-row{display:grid;grid-template-columns:28px minmax(0,1fr) 54px;gap:9px;align-items:center;margin:7px 0}.admin-panel .bar{height:16px;background:#e2e8f0;border-radius:999px;overflow:hidden}.admin-panel .bar span{display:block;height:100%;background:linear-gradient(90deg,#f97316,#ffcf00)}
+.admin-panel .empty{border:1.5px dashed #cbd5e1;border-radius:10px;padding:18px;text-align:center;color:#64748b;background:#fff}
+@media(max-width:900px){.admin-panel .grid.two,.admin-panel .grid.three,.admin-panel .grid.four{grid-template-columns:minmax(0,1fr)}.admin-panel .digits{grid-template-columns:repeat(5,minmax(0,1fr))}.admin-panel .admin-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
+@media(max-width:480px){.admin-panel .admin-page{padding:13px}.admin-panel .card{padding:13px}.admin-panel .admin-nav{padding:9px}.admin-panel .admin-nav button{font-size:13px;padding:9px 4px}}

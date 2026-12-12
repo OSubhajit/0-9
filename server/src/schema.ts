@@ -100,9 +100,15 @@ export const notifications = pgTable("notifications", {
   read: integer("read").notNull().default(0),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
+export const broadcastAudiences = ["all", "logged_in", "winning"] as const;
+export type BroadcastAudience = (typeof broadcastAudiences)[number];
 export const broadcasts = pgTable("broadcasts", {
   id: serial("id").primaryKey(),
+  title: text("title").notNull().default("Message from the game team"),
   message: text("message").notNull(),
+  audience: text("audience", { enum: broadcastAudiences })
+    .notNull()
+    .default("all"),
   recipientCount: integer("recipient_count").notNull().default(0),
   createdAt: bigint("created_at", { mode: "number" }).notNull(),
 });
@@ -117,14 +123,24 @@ export const withdrawals = pgTable("withdrawals", {
   paidAt: bigint("paid_at", { mode: "number" }),
 });
 // Admin balance adjustments (test mode): every add/set of a player's
-// Deposit Amount by an admin is one row here, plus one walletTxns row
-// (kind "admin_adjust") per affected user. Winning Amount is never
-// adjusted directly — wins only ever come from game payouts.
+// Deposit Amount or Winning Amount by an admin is one row here, plus
+// one walletTxns row (kind "admin_adjust") per affected user.
+// amountType + previousAmount/newAmount identify the edited wallet.
+// previousDeposit/newDeposit remain for backward compatibility with
+// older audit readers; for a Winning edit they record the unchanged
+// Deposit Amount, never a fabricated Deposit change.
+export const amountTypes = ["deposit", "winning"] as const;
+export type AmountType = (typeof amountTypes)[number];
 export const balanceAdjustments = pgTable("balance_adjustments", {
   id: serial("id").primaryKey(),
   userId: integer("user_id").notNull(),
+  amountType: text("amount_type", { enum: amountTypes })
+    .notNull()
+    .default("deposit"),
   mode: text("mode", { enum: ["add", "set"] }).notNull(),
   amount: integer("amount").notNull(),
+  previousAmount: integer("previous_amount").notNull().default(0),
+  newAmount: integer("new_amount").notNull().default(0),
   previousDeposit: integer("previous_deposit").notNull(),
   newDeposit: integer("new_deposit").notNull(),
   note: text("note").notNull().default(""),
