@@ -53,16 +53,39 @@
 //   real money ever moves. The admin console has the same receive QR
 //   and scanner.
 
-import { createHash, timingSafeEqual } from "node:crypto";
 import {
 defineAction,
 z,
 type ActionsModule,
 type SpaceDb,
 } from "./compat";
-import { and, asc, desc, eq, gt, gte, inArray, lte, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, gt, gte, inArray, lte, ne, or, sql } from "drizzle-orm";
 
 import * as schema from "./schema";
+import {
+  constantTimeEqual,
+  exposeTestOtp,
+  hashBearerToken,
+  hashOtp,
+  hashLegacyPasswordForUpgrade,
+  hashPassword,
+  MAX_PASSWORD_LENGTH,
+  otpMatches,
+  randomBearerToken,
+  randomOtpCode,
+  validateNewPassword,
+  verifyPassword,
+} from "./auth";
+import {
+  actorKeyForToken,
+  applyWalletDelta,
+  lockWalletUser,
+  lockWalletUsers,
+  runIdempotent,
+  withWalletTransaction,
+} from "./wallet";
+import { buildReceiptPdf } from "./receipt-pdf";
+import { createHash, randomBytes } from "node:crypto";
 
 const BET_RUPEES = 11;
 // Win is 2× the stake: every winning entry pays twice its ₹11 stake
@@ -216,11 +239,15 @@ const OTP_FAIL_WINDOW_MS = 15 * 60_000;
 const OTP_FAIL_MAX = 10;
 const otpFailHits = new Map<string, number[]>();
 
-// Wrong console passwords: at most 5 failed attempts per grant.
-// The 5th failure destroys the grant, so the attacker must get a
-// fresh grant (fresh OTP for the admin number) before trying again.
+// Wrong console passwords: at most 5 failed attempts per grant,
+// counted in the database on the grant row. The 5th failure consumes
+// the grant, so a fresh OTP/grant is required before trying again.
 const CONSOLE_FAIL_MAX = 5;
-const consoleFailHits = new Map<string, number>();
+const OTP_RESEND_COOLDOWN_MS = 30_000;
+const OTP_MAX_ATTEMPTS = 5;
+const PASSWORD_FAIL_WINDOW_MS = 15 * 60_000;
+const PASSWORD_FAIL_MAX = 10;
+const passwordFailHits = new Map<string, number[]>();
 
 function pruneHits(map: Map<string, number[]>, key: string, windowMs: number, now: number): number[] {
   const kept = (map.get(key) ?? []).filter((t) => now - t < windowMs);
@@ -228,59 +255,110 @@ function pruneHits(map: Map<string, number[]>, key: string, windowMs: number, no
   return kept;
 }
 
-// Constant-time password check: compare SHA-256 digests so the
-// comparison time never depends on how many leading characters match.
-function passwordMatches(candidate: string, expected: string): boolean {
-  const a = createHash("sha256").update(candidate).digest();
-  const b = createHash("sha256").update(expected).digest();
-  return timingSafeEqual(a, b);
-}
 type Db = SpaceDb<typeof schema>;
+type Tx = Parameters<Parameters<Db["transaction"]>[0]>[0];
+type RoundRow = typeof schema.rounds.$inferSelect;
+type UserRow = typeof schema.users.$inferSelect;
 
-// Test-mode placeholder password hash. This is a demo build with no real
-// accounts or money; a production build must use a real password KDF
-// (bcrypt/argon2) — never ship this hash for real credentials.
-function hashPassword(pw: string): string {
-  let h1 = 0xdeadbeef;
-  let h2 = 0x41c6ce57;
-  const s = `ng-test::${pw}`;
-  for (let i = 0; i < s.length; i++) {
-    const ch = s.charCodeAt(i);
-    h1 = Math.imul(h1 ^ ch, 2654435761);
-    h2 = Math.imul(h2 ^ ch, 1597334677);
-  }
-  h1 =
-    Math.imul(h1 ^ (h1 >>> 16), 2246822507) ^
-    Math.imul(h2 ^ (h2 >>> 13), 3266489909);
-  h2 =
-    Math.imul(h2 ^ (h2 >>> 16), 2246822507) ^
-    Math.imul(h1 ^ (h1 >>> 13), 3266489909);
-  return `t_${(h2 >>> 0).toString(16)}${(h1 >>> 0).toString(16)}`;
+// Atomic draw-lock protocol:
+// - BUY, admin swap/clear and settlement all run in a database
+//   transaction and first take SELECT ... FOR UPDATE on the same round
+//   row. PostgreSQL therefore serialises them at the lock/cutoff and
+//   settlement boundary: whichever transaction locks the draw first
+//   completes fully before the next one can re-read its status.
+// - After the draw lock, wallet rows are locked in ascending user-id
+//   order. This fixed draw -> users lock ordering avoids deadlocks
+//   between BUY and settlement while preventing stale-balance writes.
+async function lockRound(tx: Tx, roundId: number): Promise<RoundRow | null> {
+  const rows = await tx
+    .select()
+    .from(schema.rounds)
+    .where(eq(schema.rounds.id, roundId))
+    .limit(1)
+    .for("update");
+  return rows[0] ?? null;
 }
 
-function randomCode(): string {
-  // Cryptographically random 6-digit OTP code (test mode: returned in the
-  // response and shown on screen; never sent by SMS in this build).
-  const bytes = new Uint32Array(1);
-  crypto.getRandomValues(bytes);
-  return String(100000 + (bytes[0] % 900000));
+const lockUser = lockWalletUser;
+const lockUsers = lockWalletUsers;
+
+type OtpPurpose = "login" | "reset";
+
+// Atomically verify and consume the latest OTP for phone+purpose.
+// The row lock serialises concurrent verification; wrong codes
+// increment attempts on that same locked row and the 5th wrong code
+// consumes/invalidates it. Only one concurrent correct request can
+// transition consumed 0 -> 1.
+async function consumeOtpTx(
+  tx: Tx,
+  phone: string,
+  purpose: OtpPurpose,
+  code: string,
+  now: number,
+): Promise<boolean> {
+  const rows = await tx
+    .select()
+    .from(schema.otpCodes)
+    .where(
+      and(
+        eq(schema.otpCodes.phone, phone),
+        eq(schema.otpCodes.purpose, purpose),
+        eq(schema.otpCodes.consumed, 0),
+      ),
+    )
+    .orderBy(desc(schema.otpCodes.id))
+    .limit(1)
+    .for("update");
+  const otp = rows[0];
+  if (!otp) return false;
+  if (otp.expiresAt <= now || otp.attempts >= OTP_MAX_ATTEMPTS) {
+    await tx
+      .update(schema.otpCodes)
+      .set({ consumed: 1, consumedAt: now })
+      .where(eq(schema.otpCodes.id, otp.id));
+    return false;
+  }
+  if (!otpMatches(phone, purpose, code, otp.codeHash)) {
+    const attempts = otp.attempts + 1;
+    await tx
+      .update(schema.otpCodes)
+      .set({
+        attempts,
+        consumed: attempts >= OTP_MAX_ATTEMPTS ? 1 : 0,
+        consumedAt: attempts >= OTP_MAX_ATTEMPTS ? now : null,
+      })
+      .where(eq(schema.otpCodes.id, otp.id));
+    return false;
+  }
+  const updated = await tx
+    .update(schema.otpCodes)
+    .set({ consumed: 1, consumedAt: now })
+    .where(
+      and(eq(schema.otpCodes.id, otp.id), eq(schema.otpCodes.consumed, 0)),
+    )
+    .returning({ id: schema.otpCodes.id });
+  return updated.length === 1;
+}
+
+async function consumeOtp(
+  db: Db,
+  phone: string,
+  purpose: OtpPurpose,
+  code: string,
+  now: number,
+): Promise<boolean> {
+  return db.transaction((tx) => consumeOtpTx(tx, phone, purpose, code, now));
 }
 
 function randomRef(prefix: string): string {
   return `${prefix}_${Date.now().toString(36).toUpperCase()}${crypto.randomUUID().replace(/-/g, "").slice(0, 8).toUpperCase()}`;
 }
 
-function randomToken(prefix: string): string {
-  // Session / grant tokens are bearer credentials: use a UUID, not
-  // Math.random(), which is predictable by construction.
-  return `${prefix}_${crypto.randomUUID().replace(/-/g, "")}`;
-}
-
 type NotificationKind = typeof schema.notifications.$inferInsert.kind;
 
 // One in-app notification row (test mode: in-app only, no SMS is sent).
 function notifyStmt(
-  db: Db,
+  db: Db | Tx,
   userId: number,
   kind: NotificationKind,
   title: string,
@@ -325,7 +403,7 @@ async function getOrCreateRound(
   db: Db,
   game: GameId,
   slot: DrawSlot,
-): Promise<typeof schema.rounds.$inferSelect> {
+): Promise<RoundRow> {
   const existing = await db
     .select()
     .from(schema.rounds)
@@ -338,60 +416,70 @@ async function getOrCreateRound(
     .limit(1);
   if (existing[0]) return existing[0];
 
-  const inserted = await db
-    .insert(schema.rounds)
-    .values({
-      game,
-      startsAt: slot.startsAt,
-      endsAt: slot.endsAt,
-      resultEndsAt: slot.resultEndsAt,
-      status: "open",
-    })
-    .onConflictDoNothing({ target: [schema.rounds.game, schema.rounds.startsAt] })
-    .returning();
-  const round = inserted[0];
-  if (!round) {
-    const raced = await db.select().from(schema.rounds)
-      .where(
-        and(
-          eq(schema.rounds.game, game),
-          eq(schema.rounds.startsAt, slot.startsAt),
-        ),
-      ).limit(1);
-    if (raced[0]) return raced[0];
-    throw new Error("Could not create round");
-  }
-
-  const plan = crowdPlan(slot.startsAt, game);
-  if (plan.length > 0) {
-    const stmts: any[] = plan.map((p) =>
-      db.insert(schema.bets).values({
-        roundId: round.id,
+  // Create the round and its simulated crowd entries in one transaction.
+  // If another request wins the unique-index race, SELECT ... FOR UPDATE
+  // waits for that creator to commit, so settlement can never observe a
+  // newly-created round before its crowd entries exist.
+  return db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(schema.rounds)
+      .values({
         game,
-        userId: null,
-        digit: p.digit,
-        stake: BET_RUPEES,
-        isCrowd: 1,
-        createdAt: p.at,
-      }),
-    );
-    const [first, ...rest] = stmts;
-    if (first) await db.batch([first, ...rest]);
-  }
-  return round;
+        startsAt: slot.startsAt,
+        endsAt: slot.endsAt,
+        resultEndsAt: slot.resultEndsAt,
+        status: "open",
+      })
+      .onConflictDoNothing({ target: [schema.rounds.game, schema.rounds.startsAt] })
+      .returning();
+    const round = inserted[0];
+    if (!round) {
+      const raced = await tx
+        .select()
+        .from(schema.rounds)
+        .where(
+          and(
+            eq(schema.rounds.game, game),
+            eq(schema.rounds.startsAt, slot.startsAt),
+          ),
+        )
+        .limit(1)
+        .for("update");
+      if (raced[0]) return raced[0];
+      throw new Error("Could not create round");
+    }
+
+    const plan = crowdPlan(slot.startsAt, game);
+    if (plan.length > 0) {
+      await tx.insert(schema.bets).values(
+        plan.map((entry) => ({
+          roundId: round.id,
+          game,
+          userId: null,
+          digit: entry.digit,
+          stake: BET_RUPEES,
+          isCrowd: 1,
+          createdAt: entry.at,
+        })),
+      );
+    }
+    return round;
+  });
 }
 
-// Settle a round whose betting window has closed: compute the auto-result,
-// apply an armed admin swap if one exists, and credit each winning user
-// entry 2× its stake into that user's Winning Amount (one win txn per user
-// per round), with win / plain-result notifications. Losing stakes stay
-// lost — they were deducted at Buy time.
-async function settleRound(
-  db: Db,
-  round: typeof schema.rounds.$inferSelect,
+// Settle one draw inside a transaction that already holds the draw lock.
+// The caller must have locked the round row; this function rechecks its
+// status and draw time from that locked row before reading entries or
+// changing the status. Returning false means another transaction already
+// settled/voided it, or it is not due yet.
+async function settleLockedRound(
+  tx: Tx,
+  round: RoundRow,
   now: number,
-): Promise<void> {
-  const roundBets = await db
+): Promise<boolean> {
+  if (round.status !== "open" || now < drawAtOf(round)) return false;
+
+  const roundBets = await tx
     .select()
     .from(schema.bets)
     .where(eq(schema.bets.roundId, round.id));
@@ -422,7 +510,7 @@ async function settleRound(
   }
 
   if (autoDigit === null) {
-    await db
+    await tx
       .update(schema.rounds)
       .set({
         status: "void",
@@ -431,8 +519,10 @@ async function settleRound(
         payoutTotal: 0,
         settledAt: now,
       })
-      .where(eq(schema.rounds.id, round.id));
-    return;
+      .where(
+        and(eq(schema.rounds.id, round.id), eq(schema.rounds.status, "open")),
+      );
+    return true;
   }
 
   const finalDigit = round.overrideDigit ?? autoDigit;
@@ -448,80 +538,86 @@ async function settleRound(
     winByUser.set(b.userId, (winByUser.get(b.userId) ?? 0) + b.stake * WIN_MULTIPLIER);
   }
 
-  const stmts: any[] = [];
+  // Lock every participant wallet in ascending id order after the draw
+  // lock. Winners are credited from the locked balance, never from a
+  // stale pre-transaction read.
+  const lockedUsers = await lockUsers(tx, stakeByUser.keys());
   let payoutTotal = 0;
-  for (const [userId, credit] of winByUser) {
-    const urows = await db
-      .select()
-      .from(schema.users)
-      .where(eq(schema.users.id, userId))
-      .limit(1);
-    const user = urows[0];
+  for (const userId of [...stakeByUser.keys()].sort((a, b) => a - b)) {
+    const user = lockedUsers.get(userId);
     if (!user) continue;
-    // Winnings go to the Winning Amount only — never to Deposit Amount.
-    const newWinning = user.winningBalance + credit;
-    const newTotal = user.depositBalance + newWinning;
-    payoutTotal += credit;
-    stmts.push(
-      db
-        .update(schema.users)
-        .set({ winningBalance: newWinning, balance: newTotal })
-        .where(eq(schema.users.id, userId)),
-    );
-    stmts.push(
-      db.insert(schema.walletTxns).values({
-        userId,
+    const credit = winByUser.get(userId) ?? 0;
+    if (credit > 0) {
+      // Winnings go to the Winning Amount only — never to Deposit Amount.
+      payoutTotal += credit;
+      const credited = await applyWalletDelta(tx, {
+        user,
+        winningDelta: credit,
         kind: "win",
-        amount: credit,
-        balanceAfter: newTotal,
-        depositAfter: user.depositBalance,
-        winningAfter: newWinning,
         ref: `round_${round.id}`,
         note: `Won ${gameName(round.game as GameId)} draw #${round.id} — digit ${finalDigit} paid 2× (₹${credit}) into Winning Amount`,
-        createdAt: now,
-      }),
-    );
-    stmts.push(
-      notifyStmt(
-        db,
+        now,
+        idempotencyKey: `settlement:${round.id}:${userId}`,
+        actorType: "system",
+        actorId: "settlement",
+        reason: "draw settlement",
+      });
+      const newWinning = credited.winningAfter;
+      await notifyStmt(
+        tx,
         userId,
         "win",
         `Congratulations! You won ₹${credit} in ${gameName(round.game as GameId)}`,
         `Digit ${finalDigit} won draw #${round.id} and paid 2× your stake per winning entry. ₹${credit} has been added to your Winning Amount — it is now ₹${newWinning}. Only winnings can be claimed, and claims open when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}.`,
         now,
-      ),
-    );
-  }
-  // Everyone else who played gets the plain round result.
-  for (const [userId, stake] of stakeByUser) {
-    if (winByUser.has(userId)) continue;
-    stmts.push(
-      notifyStmt(
-        db,
+      );
+    } else {
+      const stake = stakeByUser.get(userId) ?? 0;
+      await notifyStmt(
+        tx,
         userId,
         "result",
         `${gameName(round.game as GameId)} result: digit ${finalDigit}`,
         `Your entries staked ₹${stake} in draw #${round.id} — no win this time. The winning digit was ${finalDigit}.`,
         now,
-      ),
-    );
+      );
+    }
   }
-  stmts.push(
-    db
-      .update(schema.rounds)
-      .set({
-        status: "settled",
-        autoDigit,
-        finalDigit,
-        totalEntries: roundBets.length,
-        totalPool,
-        payoutTotal,
-        settledAt: now,
-      })
-      .where(eq(schema.rounds.id, round.id)),
-  );
-  const [first, ...rest] = stmts;
-  if (first) await db.batch([first, ...rest]);
+
+  await tx
+    .update(schema.rounds)
+    .set({
+      status: "settled",
+      autoDigit,
+      finalDigit,
+      totalEntries: roundBets.length,
+      totalPool,
+      payoutTotal,
+      settledAt: now,
+    })
+    .where(
+      and(eq(schema.rounds.id, round.id), eq(schema.rounds.status, "open")),
+    );
+  return true;
+}
+
+// Settle a round whose betting window has closed. Settlement acquires the
+// same SELECT ... FOR UPDATE draw lock as BUY and admin swap/clear before
+// it rechecks status/time or changes the round to settled/void. Concurrent
+// pollers therefore serialise: the first settles and credits winners; the
+// rest observe the settled status under the lock and do nothing.
+async function settleRound(
+  db: Db,
+  round: RoundRow,
+  now: number,
+): Promise<void> {
+  await withWalletTransaction(db, async (tx) => {
+    const locked = await lockRound(tx, round.id);
+    if (!locked) return;
+    // Use the later of the caller's sync time and the actual lock time so
+    // a transaction queued across the draw boundary settles correctly.
+    await settleLockedRound(tx, locked, Math.max(now, Date.now()));
+  });
 }
 
 export type DrawSync = {
@@ -540,52 +636,49 @@ export type DrawSync = {
 async function syncRounds(db: Db, now: number): Promise<DrawSync> {
   const slot = currentSlot(now);
   const phase = phaseFor(slot, now);
-  const due = await db
-    .select()
-    .from(schema.rounds)
-    .where(eq(schema.rounds.status, "open"))
-    .orderBy(asc(schema.rounds.startsAt));
-  for (const r of due) {
-    if (now >= drawAtOf(r)) await settleRound(db, r, now);
-  }
-  // Backfill: a slot whose window passed with no API call never got its
-  // rounds created, so it could never settle — and the schedule grid
-  // would show it UPCOMING forever even though its draw time is past.
-  // Create + settle any missing past slot today. One SELECT for today's
-  // rounds first; only missing (game, slot) pairs are created, so this
-  // stays cheap on every poll. A backfilled round settles exactly as a
-  // live one would (same crowd plan, same least-selected computation —
-  // nothing is faked, the result is computed from the entries).
   const dayParts = istParts(now);
   const dayStartUtc =
     Date.UTC(dayParts.y, dayParts.m, dayParts.d) - IST_OFFSET_MS;
-  const todayStartsAtMin = dayStartUtc + (DRAW_START_MIN - 27) * 60_000;
-  const todayStartsAtMax = dayStartUtc + (DRAW_END_MIN - 27) * 60_000;
-  const todayRounds = await db
+  const todaySlotStarts: number[] = [];
+  for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
+    todaySlotStarts.push(dayStartUtc + (min - 27) * 60_000);
+  }
+  // One query covers due open rounds, today's backfill check, and the
+  // current slot's three rounds. Previously this was 1 + 1 + 3 queries
+  // on every poll.
+  const knownRounds = await db
     .select()
     .from(schema.rounds)
     .where(
-      and(
-        gte(schema.rounds.startsAt, todayStartsAtMin),
-        lte(schema.rounds.startsAt, todayStartsAtMax),
+      or(
+        eq(schema.rounds.status, "open"),
+        inArray(schema.rounds.startsAt, todaySlotStarts),
       ),
-    );
-  const haveRound = new Set(
-    todayRounds.map((r) => `${r.game}:${r.startsAt}`),
-  );
+    )
+    .orderBy(asc(schema.rounds.startsAt));
+  const byKey = new Map(knownRounds.map((r) => [`${r.game}:${r.startsAt}`, r]));
+  for (const r of knownRounds) {
+    if (r.status === "open" && now >= drawAtOf(r)) {
+      await settleRound(db, r, now);
+      byKey.set(`${r.game}:${r.startsAt}`, { ...r, status: "settled" });
+    }
+  }
+  // Backfill missing past slots today; only missing pairs are created.
   for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
     const pastSlot = slotForDraw(dayStartUtc + min * 60_000);
     if (pastSlot.drawAt > now) break;
     for (const game of GAMES) {
-      if (haveRound.has(`${game}:${pastSlot.startsAt}`)) continue;
+      if (byKey.has(`${game}:${pastSlot.startsAt}`)) continue;
       const created = await getOrCreateRound(db, game, pastSlot);
       if (now >= drawAtOf(created)) await settleRound(db, created, now);
+      byKey.set(`${game}:${pastSlot.startsAt}`, created);
     }
   }
   const rounds: (typeof schema.rounds.$inferSelect)[] = [];
   if (slot) {
     for (const game of GAMES) {
-      let round = await getOrCreateRound(db, game, slot);
+      let round = byKey.get(`${game}:${slot.startsAt}`);
+      if (!round) round = await getOrCreateRound(db, game, slot);
       if (round.status === "open" && now >= drawAtOf(round)) {
         await settleRound(db, round, now);
         const fresh = await db
@@ -608,20 +701,44 @@ async function syncRounds(db: Db, now: number): Promise<DrawSync> {
   // BET_RUPEES is safe. Real user bets are never touched, and settled /
   // void rounds are never touched — bets placed at ₹10 stay ₹10 in
   // settled history.
-  const openRoundIds = rounds
-    .filter((r) => r.status === "open")
-    .map((r) => r.id);
-  if (openRoundIds.length > 0) {
-    await db
-      .update(schema.bets)
-      .set({ stake: BET_RUPEES })
+  const openRounds = rounds.filter((r) => r.status === "open");
+  if (openRounds.length > 0) {
+    // Cheap stale check first so ordinary polls do not take draw locks.
+    // If repricing is needed, take the same draw lock as BUY/swap/
+    // settlement and recheck OPEN status from the locked row; otherwise
+    // a reprice could land after settlement read the entries.
+    const stale = await db
+      .select({ id: schema.bets.id })
+      .from(schema.bets)
       .where(
         and(
-          inArray(schema.bets.roundId, openRoundIds),
+          inArray(
+            schema.bets.roundId,
+            openRounds.map((r) => r.id),
+          ),
           eq(schema.bets.isCrowd, 1),
           ne(schema.bets.stake, BET_RUPEES),
         ),
-      );
+      )
+      .limit(1);
+    if (stale.length > 0) {
+      for (const openRound of openRounds) {
+        await db.transaction(async (tx) => {
+          const locked = await lockRound(tx, openRound.id);
+          if (!locked || locked.status !== "open") return;
+          await tx
+            .update(schema.bets)
+            .set({ stake: BET_RUPEES })
+            .where(
+              and(
+                eq(schema.bets.roundId, locked.id),
+                eq(schema.bets.isCrowd, 1),
+                ne(schema.bets.stake, BET_RUPEES),
+              ),
+            );
+        });
+      }
+    }
   }
   return { slot, phase, rounds, nextDrawAt: nextDrawAt(now) };
 }
@@ -633,71 +750,300 @@ function roundForGame(
   return sync.rounds.find((r) => r.game === game);
 }
 
+async function userSessionForToken(db: Db, token: string) {
+  if (!token) return null;
+  const now = Date.now();
+  const rows = await db
+    .select({ user: schema.users, lastSeenAt: schema.sessions.lastSeenAt })
+    .from(schema.sessions)
+    .innerJoin(schema.users, eq(schema.users.id, schema.sessions.userId))
+    .where(
+      and(
+        eq(schema.sessions.tokenHash, hashBearerToken(token)),
+        gt(schema.sessions.expiresAt, now),
+        sql`${schema.sessions.revokedAt} IS NULL`,
+      ),
+    )
+    .limit(1);
+  return rows[0] ?? null;
+}
+
 async function userForToken(
   db: Db,
   token: string,
 ): Promise<typeof schema.users.$inferSelect | null> {
-  if (!token) return null;
-  const srows = await db
-    .select()
-    .from(schema.sessions)
-    .where(eq(schema.sessions.token, token))
-    .limit(1);
-  const session = srows[0];
-  if (!session) return null;
-  // Player sessions expire 30 days after creation. Previously they never
-  // expired, so a leaked token was valid forever. Admin sessions have
-  // their own 12h expiry in requireAdmin.
-  if (Date.now() - session.createdAt > PLAYER_SESSION_TTL_MS) return null;
-  const urows = await db
-    .select()
-    .from(schema.users)
-    .where(eq(schema.users.id, session.userId))
-    .limit(1);
-  return urows[0] ?? null;
+  return (await userSessionForToken(db, token))?.user ?? null;
 }
 
 // Mark a player session as seen just now, so the admin console's live
-// presence (online / watching) reflects real player activity.
+// presence reflects real player activity. Lookup is by token hash.
 async function touchPresence(db: Db, token: string, now: number) {
   if (!token) return;
   await db
     .update(schema.sessions)
     .set({ lastSeenAt: now })
-    .where(eq(schema.sessions.token, token));
+    .where(
+      and(
+        eq(schema.sessions.tokenHash, hashBearerToken(token)),
+        gt(schema.sessions.expiresAt, now),
+        sql`${schema.sessions.revokedAt} IS NULL`,
+        lte(schema.sessions.lastSeenAt, now - 60_000),
+      ),
+    );
 }
 
-// Flip simulated withdrawals that have been "processing" long enough to
-// paid, across all users, notifying each player. Used by both views so a
-// claim flips the same way no matter which side polls first.
+type ClaimRow = typeof schema.withdrawals.$inferSelect;
+type ClaimAction = "approve" | "reject" | "cancel" | "pay";
+
+async function lockClaim(tx: Tx, withdrawalId: number): Promise<ClaimRow | null> {
+  const rows = await tx
+    .select()
+    .from(schema.withdrawals)
+    .where(eq(schema.withdrawals.id, withdrawalId))
+    .limit(1)
+    .for("update");
+  return rows[0] ?? null;
+}
+
+async function recordClaimEvent(
+  tx: Tx,
+  claim: ClaimRow,
+  action: string,
+  fromStatus: string,
+  toStatus: string,
+  actorType: string,
+  actorId: string,
+  reason: string,
+  idempotencyKey: string,
+  now: number,
+) {
+  await tx.insert(schema.claimEvents).values({
+    withdrawalId: claim.id,
+    actorType,
+    actorId,
+    action,
+    fromStatus,
+    toStatus,
+    reason,
+    idempotencyKey,
+    createdAt: now,
+  });
+}
+
+// A claim is payable only when its exact linked Winning debit exists.
+// Legacy rows backfilled by migration 0006 satisfy this when their debit
+// is unambiguous; an unlinked/mismatched claim can never become PAID.
+async function verifyClaimLedger(tx: Tx, claim: ClaimRow): Promise<boolean> {
+  if (!claim.walletTxnId) return false;
+  const rows = await tx
+    .select()
+    .from(schema.walletTxns)
+    .where(eq(schema.walletTxns.id, claim.walletTxnId))
+    .limit(1);
+  const ledger = rows[0];
+  return Boolean(
+    ledger &&
+      ledger.userId === claim.userId &&
+      ledger.kind === "withdraw" &&
+      ledger.amount === -claim.amount &&
+      ledger.ref === claim.ref &&
+      ledger.status === "completed",
+  );
+}
+
+async function transitionClaim(
+  tx: Tx,
+  claim: ClaimRow,
+  action: ClaimAction,
+  actorId: string,
+  reason: string,
+  idempotencyKey: string,
+  now: number,
+) {
+  const allowed: Record<ClaimAction, string[]> = {
+    approve: ["processing"],
+    reject: ["processing"],
+    cancel: ["processing"],
+    pay: ["approved"],
+  };
+  if (!allowed[action].includes(claim.status)) {
+    throw new Error(
+      `Claim ${claim.ref} is ${claim.status}; it cannot be ${action === "pay" ? "paid" : `${action}ed`} now.`,
+    );
+  }
+  if (!(await verifyClaimLedger(tx, claim))) {
+    throw new Error(
+      `Claim ${claim.ref} has no verified wallet debit and cannot be processed.`,
+    );
+  }
+
+  const toStatus =
+    action === "approve"
+      ? "approved"
+      : action === "reject"
+        ? "rejected"
+        : action === "cancel"
+          ? "cancelled"
+          : "paid";
+  let refundWalletTxnId: number | null = claim.refundWalletTxnId;
+  let winningBalance: number | null = null;
+
+  if (action === "reject" || action === "cancel") {
+    if (claim.refundWalletTxnId) {
+      throw new Error(`Claim ${claim.ref} was already refunded.`);
+    }
+    const user = await lockUser(tx, claim.userId);
+    if (!user) throw new Error("Claim player account no longer exists.");
+    const refunded = await applyWalletDelta(tx, {
+      user,
+      winningDelta: claim.amount,
+      kind: "claim_refund",
+      ref: claim.ref,
+      note: `Claim ${action === "reject" ? "rejected" : "cancelled"} — ₹${claim.amount} returned to Winning Amount`,
+      now,
+      idempotencyKey: `claim-refund:${claim.id}`,
+      actorType: "admin",
+      actorId,
+      reason: reason || `Claim ${action}`,
+    });
+    refundWalletTxnId = refunded.ledgerId;
+    winningBalance = refunded.winningAfter;
+  }
+
+  const updated = await tx
+    .update(schema.withdrawals)
+    .set({
+      status: toStatus,
+      refundWalletTxnId,
+      paidAt: action === "pay" ? now : claim.paidAt,
+    })
+    .where(
+      and(
+        eq(schema.withdrawals.id, claim.id),
+        eq(schema.withdrawals.status, claim.status),
+      ),
+    )
+    .returning();
+  const next = updated[0];
+  if (!next) throw new Error(`Claim ${claim.ref} changed during processing. Please retry.`);
+  await recordClaimEvent(
+    tx,
+    next,
+    action,
+    claim.status,
+    toStatus,
+    "admin",
+    actorId,
+    reason,
+    idempotencyKey,
+    now,
+  );
+  await notifyStmt(
+    tx,
+    claim.userId,
+    action === "pay" ? "withdraw_paid" : "account",
+    action === "pay"
+      ? `Withdrawal paid: ₹${claim.amount}`
+      : `Claim ${toStatus}: ₹${claim.amount}`,
+    action === "pay"
+      ? `Your claim of ₹${claim.amount} from your Winning Amount to ${claim.upiId} is Paid.`
+      : action === "approve"
+        ? `Your claim of ₹${claim.amount} has been approved.`
+        : `Your claim of ₹${claim.amount} was ${toStatus} and ₹${claim.amount} was returned to your Winning Amount.${reason ? ` Reason: ${reason}` : ""}`,
+    now,
+  );
+  return {
+    ok: true as const,
+    withdrawalId: next.id,
+    ref: next.ref,
+    status: next.status,
+    amount: next.amount,
+    walletTxnId: next.walletTxnId,
+    refundWalletTxnId: next.refundWalletTxnId,
+    winningBalance,
+  };
+}
+
+// Test-mode auto-payment: processing claims flip to paid after the
+// existing delay, but only after locking the claim and verifying its
+// linked wallet debit. An unverifiable claim becomes failed, never paid.
+
+// --- Withdrawal receipt + admin treasury (virtual currency only) ---
+export const RECEIPT_TTL_MS = 7 * 24 * 60 * 60_000;
+export function receiptTokenHash(token: string): string {
+  return createHash("sha256").update(token, "utf8").digest("hex");
+}
+export function parseReceiptQr(payload: string): { receiptId: string; token: string } | null {
+  const m = /^endingworld:receipt:([A-Za-z0-9-]+):([A-Za-z0-9_-]{20,})$/.exec(payload.trim());
+  return m ? { receiptId: m[1]!, token: m[2]! } : null;
+}
+export function receiptStatusLabel(status: string): string {
+  return status === "processing" ? "Pending Admin Collection"
+    : status === "paid" ? "Collected"
+    : status === "approved" ? "Approved - Awaiting Collection"
+    : status[0]!.toUpperCase() + status.slice(1);
+}
+function maskedPlayerId(user: { id: number; phone: string }): string {
+  return `Player #${user.id} / ${user.phone.slice(0, 2)}******${user.phone.slice(-2)}`;
+}
+async function lockTreasury(tx: Tx) {
+  const rows = await tx.select().from(schema.adminTreasury)
+    .where(eq(schema.adminTreasury.id, 1)).limit(1).for("update");
+  if (!rows[0]) throw new Error("Admin treasury is not initialised");
+  return rows[0];
+}
 async function settleWithdrawals(db: Db, now: number) {
   const pending = await db
     .select()
     .from(schema.withdrawals)
     .where(eq(schema.withdrawals.status, "processing"));
-  const stmts: any[] = [];
   for (const w of pending) {
-    if (now - w.createdAt >= WITHDRAW_PAID_AFTER_MS) {
-      stmts.push(
-        db
-          .update(schema.withdrawals)
-          .set({ status: "paid", paidAt: w.createdAt + WITHDRAW_PAID_AFTER_MS })
-          .where(eq(schema.withdrawals.id, w.id)),
+    if (w.receiptId) continue; // awaiting admin QR collection, never auto-pay
+    if (now - w.createdAt < WITHDRAW_PAID_AFTER_MS) continue;
+    await withWalletTransaction(db, async (tx) => {
+      const claim = await lockClaim(tx, w.id);
+      if (!claim || claim.status !== "processing") return;
+      const valid = await verifyClaimLedger(tx, claim);
+      const toStatus = valid ? "paid" : "failed";
+      const updated = await tx
+        .update(schema.withdrawals)
+        .set({
+          status: toStatus,
+          paidAt: valid ? claim.createdAt + WITHDRAW_PAID_AFTER_MS : claim.paidAt,
+        })
+        .where(
+          and(
+            eq(schema.withdrawals.id, claim.id),
+            eq(schema.withdrawals.status, "processing"),
+          ),
+        )
+        .returning();
+      const next = updated[0];
+      if (!next) return;
+      await recordClaimEvent(
+        tx,
+        next,
+        valid ? "auto_pay" : "fail_unverified",
+        "processing",
+        toStatus,
+        "system",
+        "claim-settlement",
+        valid ? "Test-mode payout delay elapsed" : "Linked wallet debit could not be verified",
+        `claim-auto:${claim.id}:${toStatus}`,
+        now,
       );
-      stmts.push(
-        notifyStmt(
-          db,
-          w.userId,
-          "withdraw_paid",
-          `Withdrawal paid: ₹${w.amount}`,
-          `Your claim of ₹${w.amount} from your Winning Amount to ${w.upiId} is Paid.`,
-          now,
-        ),
+      await notifyStmt(
+        tx,
+        claim.userId,
+        valid ? "withdraw_paid" : "withdraw_failed",
+        valid ? `Withdrawal paid: ₹${claim.amount}` : `Claim failed: ₹${claim.amount}`,
+        valid
+          ? `Your claim of ₹${claim.amount} from your Winning Amount to ${claim.upiId} is Paid.`
+          : `Your claim of ₹${claim.amount} could not be verified against a wallet debit and was not paid.`,
+        now,
       );
-    }
+    });
   }
-  const [first, ...rest] = stmts;
-  if (first) await db.batch([first, ...rest]);
 }
 
 // The claim limit that actually applies to a user: their admin-set
@@ -763,7 +1109,7 @@ const ADJUST_MAX = 50_000;
 // server-side from the withdrawals table — the same rows the admin
 // console counts, so both sides always agree.
 async function claimInfo(
-  db: Db,
+  db: Db | Tx,
   user: typeof schema.users.$inferSelect,
   now: number,
 ) {
@@ -775,6 +1121,7 @@ async function claimInfo(
     .where(
       and(
         eq(schema.withdrawals.userId, user.id),
+        inArray(schema.withdrawals.status, ["processing", "approved", "paid"]),
         gt(schema.withdrawals.createdAt, windowStart),
       ),
     )
@@ -807,19 +1154,20 @@ function fmtDateTime(ms: number): string {
   });
 }
 
-async function requireAdmin(db: Db, token: string): Promise<void> {
+async function requireAdmin(db: Db, token: string): Promise<string> {
   if (!token) {
     throw new Error("Admin session required. Sign in again to open the admin console.");
   }
   const rows = await db
     .select()
     .from(schema.adminSessions)
-    .where(eq(schema.adminSessions.token, token))
+    .where(eq(schema.adminSessions.tokenHash, hashBearerToken(token)))
     .limit(1);
   const session = rows[0];
-  if (!session || Date.now() - session.createdAt > ADMIN_SESSION_TTL_MS) {
+  if (!session || session.revokedAt !== null || session.expiresAt <= Date.now()) {
     throw new Error("Admin session expired. Sign in again to open the admin console.");
   }
+  return `admin:${actorKeyForToken(token)}`;
 }
 
 const userShape = z.object({
@@ -866,10 +1214,12 @@ async function issuePlayerSession(
     ? profile.upiId
     : "";
 
-  const cleanPassword = profile.password.trim();
-  if (cleanPassword && cleanPassword.length < 4) {
-    throw new Error("Password must be at least 4 characters.");
+  const cleanPassword = profile.password;
+  if (cleanPassword) {
+    const passwordError = validateNewPassword(cleanPassword);
+    if (passwordError) throw new Error(passwordError);
   }
+  const newPasswordHash = cleanPassword ? await hashPassword(cleanPassword) : "";
 
   const existing = await db
     .select()
@@ -884,7 +1234,7 @@ async function issuePlayerSession(
         phone,
         name: profile.name,
         upiId: cleanUpiId,
-        passwordHash: cleanPassword ? hashPassword(cleanPassword) : "",
+        passwordHash: newPasswordHash,
         balance: 0,
         createdAt: now,
         lastLoginAt: now,
@@ -909,7 +1259,7 @@ async function issuePlayerSession(
     if (profile.name && !user.name) patch.name = profile.name;
     if (cleanUpiId && cleanUpiId !== user.upiId) patch.upiId = cleanUpiId;
     if (cleanPassword && !user.passwordHash) {
-      patch.passwordHash = hashPassword(cleanPassword);
+      patch.passwordHash = newPasswordHash;
     }
     await db
       .update(schema.users)
@@ -918,11 +1268,13 @@ async function issuePlayerSession(
     user = { ...user, ...patch };
   }
 
-  const token = randomToken("sess");
+  const token = randomBearerToken("sess");
   await db.insert(schema.sessions).values({
-    token,
+    tokenHash: hashBearerToken(token),
     userId: user.id,
     createdAt: now,
+    expiresAt: now + PLAYER_SESSION_TTL_MS,
+    revokedAt: null,
     lastSeenAt: now,
   });
   return { token, user: toUserShape(user) };
@@ -984,6 +1336,58 @@ async function roundSummary(
   };
 }
 
+async function roundSummaries(
+  db: Db,
+  rounds: (typeof schema.rounds.$inferSelect)[],
+  userId: number | null,
+) {
+  if (rounds.length === 0) return [];
+  const rows = await db
+    .select({
+      roundId: schema.bets.roundId,
+      digit: schema.bets.digit,
+      entries: sql<number>`count(*)::int`,
+      stake: sql<number>`coalesce(sum(${schema.bets.stake}),0)::int`,
+      myEntries: sql<number>`count(*) filter (where ${schema.bets.userId} = ${userId ?? -1})::int`,
+      myStake: sql<number>`coalesce(sum(${schema.bets.stake}) filter (where ${schema.bets.userId} = ${userId ?? -1}),0)::int`,
+    })
+    .from(schema.bets)
+    .where(inArray(schema.bets.roundId, rounds.map((r) => r.id)))
+    .groupBy(schema.bets.roundId, schema.bets.digit);
+  const byRound = new Map<number, typeof rows>();
+  for (const row of rows) {
+    const list = byRound.get(row.roundId) ?? [];
+    list.push(row);
+    byRound.set(row.roundId, list);
+  }
+  return rounds.map((round) => {
+    const counts = new Array<number>(10).fill(0);
+    let myStake = 0;
+    let myReturn = 0;
+    for (const row of byRound.get(round.id) ?? []) {
+      counts[row.digit] = row.entries;
+      myStake += row.myStake;
+      if (round.finalDigit !== null && row.digit === round.finalDigit) {
+        myReturn += row.myStake * WIN_MULTIPLIER;
+      }
+    }
+    return {
+      id: round.id,
+      game: round.game as GameId,
+      finalDigit: round.finalDigit,
+      counts,
+      totalEntries: round.totalEntries,
+      totalPool: round.totalPool,
+      payoutTotal: round.payoutTotal,
+      myStake,
+      myReturn,
+      myNet: myReturn - myStake,
+      settledAt: round.settledAt ?? null,
+      startsAt: round.startsAt,
+    };
+  });
+}
+
 const roundHistoryShape = z.object({
   id: z.number(),
   game: gameShape,
@@ -1030,6 +1434,36 @@ async function roundHistoryRow(
   };
 }
 
+async function roundHistoryRows(db: Db, rounds: (typeof schema.rounds.$inferSelect)[]) {
+  if (rounds.length === 0) return [];
+  const rows = await db.select({
+    roundId: schema.bets.roundId, digit: schema.bets.digit,
+    entries: sql<number>`count(*)::int`,
+  }).from(schema.bets)
+    .where(inArray(schema.bets.roundId, rounds.map((r) => r.id)))
+    .groupBy(schema.bets.roundId, schema.bets.digit);
+  const byRound = new Map<number, number[]>();
+  for (const row of rows) {
+    const counts = byRound.get(row.roundId) ?? new Array<number>(10).fill(0);
+    counts[row.digit] = row.entries;
+    byRound.set(row.roundId, counts);
+  }
+  return rounds.map((round) => ({
+    id: round.id,
+    game: round.game as GameId,
+    autoDigit: round.autoDigit,
+    finalDigit: round.finalDigit,
+    overridden: round.overrideDigit !== null && round.finalDigit !== null && round.overrideDigit !== round.autoDigit,
+    counts: byRound.get(round.id) ?? new Array<number>(10).fill(0),
+    totalEntries: round.totalEntries,
+    totalPool: round.totalPool,
+    payoutTotal: round.payoutTotal,
+    startsAt: round.startsAt,
+    drawAt: drawAtOf(round),
+    settledAt: round.settledAt,
+  }));
+}
+
 const okResponse = z.object({ ok: z.literal(true) });
 
 // Deterministic history digit for the Daily Result Chart: one digit
@@ -1058,12 +1492,13 @@ export const Actions = {
 
   requestOtp: defineAction({
     description:
-      "Sends a simulated test OTP for a mobile number. Test mode: no SMS is sent; the code is returned so the UI can show it.",
+      "Creates a purpose-bound OTP for a mobile number. Only an HMAC hash is stored. The code is returned only when EXPOSE_TEST_OTP=1 in a non-production test environment; otherwise demoCode is empty and delivery is external.",
     request: z.object({
       phone: z
         .string()
         .trim()
         .regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit Indian mobile number"),
+      purpose: z.enum(["login", "reset"]).default("login"),
     }),
     response: z.object({
       demoCode: z.string(),
@@ -1072,28 +1507,65 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      // Per-phone OTP request limit (on top of the per-IP limit in
-      // index.ts): at most 5 fresh codes per number in 10 minutes.
-      const hits = pruneHits(otpRequestHits, args.phone, OTP_REQUEST_WINDOW_MS, now);
+      const key = `${args.purpose}:${args.phone}`;
+      const hits = pruneHits(otpRequestHits, key, OTP_REQUEST_WINDOW_MS, now);
       if (hits.length >= OTP_REQUEST_MAX) {
         throw new Error("Too many OTP requests for this number. Please wait a few minutes and try again.");
       }
+      const recent = await db
+        .select()
+        .from(schema.otpCodes)
+        .where(
+          and(
+            eq(schema.otpCodes.phone, args.phone),
+            eq(schema.otpCodes.purpose, args.purpose),
+            gte(schema.otpCodes.createdAt, now - OTP_REQUEST_WINDOW_MS),
+          ),
+        )
+        .orderBy(desc(schema.otpCodes.id));
+      if (recent.length >= OTP_REQUEST_MAX) {
+        throw new Error("Too many OTP requests for this number. Please wait a few minutes and try again.");
+      }
+      const latest = recent[0];
+      if (latest && now - latest.createdAt < OTP_RESEND_COOLDOWN_MS) {
+        throw new Error("Please wait 30 seconds before requesting another OTP.");
+      }
       hits.push(now);
-      const code = randomCode();
-      await db.insert(schema.otpCodes).values({
-        phone: args.phone,
-        code,
-        expiresAt: now + OTP_TTL_MS,
-        consumed: 0,
-        createdAt: now,
+      const code = randomOtpCode();
+      await db.transaction(async (tx) => {
+        // Replacement invalidates every older unconsumed code for the
+        // same phone+purpose before the new hash is inserted.
+        await tx
+          .update(schema.otpCodes)
+          .set({ consumed: 1, consumedAt: now })
+          .where(
+            and(
+              eq(schema.otpCodes.phone, args.phone),
+              eq(schema.otpCodes.purpose, args.purpose),
+              eq(schema.otpCodes.consumed, 0),
+            ),
+          );
+        await tx.insert(schema.otpCodes).values({
+          phone: args.phone,
+          purpose: args.purpose,
+          codeHash: hashOtp(args.phone, args.purpose, code),
+          expiresAt: now + OTP_TTL_MS,
+          consumed: 0,
+          attempts: 0,
+          consumedAt: null,
+          createdAt: now,
+        });
       });
-      return { demoCode: code, expiresInSec: OTP_TTL_MS / 1000 };
+      return {
+        demoCode: exposeTestOtp() ? code : "",
+        expiresInSec: OTP_TTL_MS / 1000,
+      };
     },
   }),
 
   verifyOtp: defineAction({
     description:
-      "Verifies a test OTP and returns a player session token plus the user (creating the user on first login). For the one admin mobile number — held server-side only — a verified OTP instead returns a one-time grant and no session yet: the client shows a choice for that number only, Open Player Side (openPlayerSide consumes the grant and issues a player session, no password) or Open Admin Panel (adminPasswordLogin checks the admin password against the grant before any admin session is issued).",
+      "Atomically verifies and consumes a login OTP and returns a player session token plus the user (creating the user on first login). For the one admin mobile number, a verified OTP instead returns a hashed-at-rest one-time grant and no session yet.",
     request: z.object({
       phone: z
         .string()
@@ -1101,15 +1573,8 @@ export const Actions = {
         .regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit Indian mobile number"),
       code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit OTP"),
       name: z.string().trim().max(60).default(""),
-      // Optional profile capture at login: never block a login on this
-      // field. A malformed value is dropped (not stored) in the handler;
-      // the UPI actually used for a withdrawal is strictly validated by
-      // requestWithdrawal and updateProfile.
       upiId: z.string().trim().max(60).default(""),
-      // Optional password set at signup (first login). Stored only as a
-      // test-mode placeholder hash. Existing accounts without a password
-      // get it set the first time one is supplied here.
-      password: z.string().max(64).default(""),
+      password: z.string().max(MAX_PASSWORD_LENGTH).default(""),
     }),
     response: z.discriminatedUnion("kind", [
       z.object({
@@ -1122,52 +1587,29 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      // Per-phone wrong-OTP lockout: 10 failed codes in 15 minutes
-      // blocks further attempts for this number until the window passes
-      // (a fresh OTP is needed then — codes expire after 5 minutes).
+      if (args.password) {
+        const passwordError = validateNewPassword(args.password);
+        if (passwordError) throw new Error(passwordError);
+      }
       const priorFails = pruneHits(otpFailHits, args.phone, OTP_FAIL_WINDOW_MS, now);
       if (priorFails.length >= OTP_FAIL_MAX) {
         throw new Error("Too many wrong OTP attempts for this number. Please wait a few minutes and request a new code.");
       }
-      const codes = await db
-        .select()
-        .from(schema.otpCodes)
-        .where(
-          and(
-            eq(schema.otpCodes.phone, args.phone),
-            eq(schema.otpCodes.consumed, 0),
-          ),
-        )
-        .orderBy(desc(schema.otpCodes.id))
-        .limit(1);
-      const otp = codes[0];
-      if (!otp || otp.code !== args.code) {
+      const consumed = await consumeOtp(db, args.phone, "login", args.code, now);
+      if (!consumed) {
         priorFails.push(now);
-        throw new Error("Wrong OTP. Check the code shown on screen and try again.");
+        throw new Error("Wrong or expired OTP. Request a new code and try again.");
       }
-      // A correct code clears the failure count for this number.
       otpFailHits.delete(args.phone);
-      if (otp.expiresAt < now) {
-        throw new Error("That OTP has expired. Request a new one.");
-      }
-      await db
-        .update(schema.otpCodes)
-        .set({ consumed: 1 })
-        .where(eq(schema.otpCodes.id, otp.id));
 
-      // Hidden admin entry: a verified OTP for the admin number does
-      // not open a session directly. It issues a short-lived,
-      // single-use grant, and the client shows the choice screen for
-      // this number only: "Open Player Side" (openPlayerSide consumes
-      // the grant and issues a player session, no password) or "Open
-      // Admin Panel" (adminPasswordLogin checks the admin password
-      // against the grant — on the server — before issuing anything).
       if (args.phone === ADMIN_PHONE) {
-        const grant = randomToken("grant");
+        const grant = randomBearerToken("grant");
         await db.insert(schema.adminGrants).values({
-          token: grant,
+          tokenHash: hashBearerToken(grant),
           createdAt: now,
           expiresAt: now + ADMIN_GRANT_TTL_MS,
+          attempts: 0,
+          consumedAt: null,
         });
         return { kind: "admin" as const, grant };
       }
@@ -1205,13 +1647,13 @@ export const Actions = {
 
   loginWithPassword: defineAction({
     description:
-      "Logs in with mobile number and password (an alternative to OTP login) and returns a session token plus the user.",
+      "Logs in with mobile number and password and returns a session token plus the user. Errors are generic to avoid account enumeration; legacy password hashes upgrade to Argon2id after a successful login.",
     request: z.object({
       phone: z
         .string()
         .trim()
         .regex(/^[6-9]\d{9}$/, "Enter a valid 10-digit Indian mobile number"),
-      password: z.string().min(1, "Enter your password").max(64),
+      password: z.string().min(1, "Enter your password").max(MAX_PASSWORD_LENGTH),
     }),
     response: z.object({
       token: z.string(),
@@ -1220,11 +1662,12 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      // The admin number never signs in as a player: its only entry is
-      // OTP login, which routes to the admin password step instead of a
-      // player session.
-      if (args.phone === ADMIN_PHONE) {
-        throw new Error("Please log in with OTP for this number.");
+      const genericError = () =>
+        new Error("Invalid mobile number or password. Please try again, or use Forgot password.");
+      if (args.phone === ADMIN_PHONE) throw genericError();
+      const fails = pruneHits(passwordFailHits, args.phone, PASSWORD_FAIL_WINDOW_MS, now);
+      if (fails.length >= PASSWORD_FAIL_MAX) {
+        throw new Error("Too many password attempts. Please wait a few minutes and try again.");
       }
       const rows = await db
         .select()
@@ -1232,39 +1675,43 @@ export const Actions = {
         .where(eq(schema.users.phone, args.phone))
         .limit(1);
       const user = rows[0];
-      if (!user) {
-        throw new Error(
-          "No account found for this mobile number. If this is your first visit, please sign up first.",
-        );
+      const verified = user
+        ? await verifyPassword(args.password, user.passwordHash)
+        : { ok: false, needsUpgrade: false };
+      if (!user || !verified.ok) {
+        fails.push(now);
+        throw genericError();
       }
-      if (!user.passwordHash) {
-        throw new Error(
-          "This account has no password yet. Log in with OTP instead, or use Forgot password to set one.",
-        );
-      }
-      if (hashPassword(args.password) !== user.passwordHash) {
-        throw new Error(
-          "Wrong password. Please try again, or use Forgot password to reset it.",
-        );
+      passwordFailHits.delete(args.phone);
+      const patch: { lastLoginAt: number; passwordHash?: string } = {
+        lastLoginAt: now,
+      };
+      if (verified.needsUpgrade) {
+        // Existing short legacy passwords are not reset. Their verified
+        // password is rehashed with Argon2id; the minimum-length rule
+        // applies when a new password is created/reset.
+        patch.passwordHash = await hashLegacyPasswordForUpgrade(args.password);
       }
       await db
         .update(schema.users)
-        .set({ lastLoginAt: now })
+        .set(patch)
         .where(eq(schema.users.id, user.id));
-      const token = randomToken("sess");
+      const token = randomBearerToken("sess");
       await db.insert(schema.sessions).values({
-        token,
+        tokenHash: hashBearerToken(token),
         userId: user.id,
         createdAt: now,
+        expiresAt: now + PLAYER_SESSION_TTL_MS,
+        revokedAt: null,
         lastSeenAt: now,
       });
-      return { token, user: { ...toUserShape(user), } };
+      return { token, user: toUserShape({ ...user, ...patch }) };
     },
   }),
 
   resetPassword: defineAction({
     description:
-      "Resets the account password after verifying a test OTP for the mobile number. Test mode: the OTP is shown on screen, no SMS is sent.",
+      "Resets the account password after atomically consuming a reset-purpose OTP. Revokes all existing player sessions. Errors are generic to avoid account enumeration.",
     request: z.object({
       phone: z
         .string()
@@ -1273,64 +1720,50 @@ export const Actions = {
       code: z.string().trim().regex(/^\d{6}$/, "Enter the 6-digit OTP"),
       newPassword: z
         .string()
-        .min(4, "Password must be at least 4 characters")
-        .max(64),
+        .min(8, "Password must be at least 8 characters")
+        .max(MAX_PASSWORD_LENGTH),
     }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      const rows = await db
-        .select()
-        .from(schema.users)
-        .where(eq(schema.users.phone, args.phone))
-        .limit(1);
-      const user = rows[0];
-      if (!user) {
-        throw new Error(
-          "No account found for this mobile number. Check the number, or sign up if this is your first visit.",
-        );
-      }
-      const codes = await db
-        .select()
-        .from(schema.otpCodes)
-        .where(
-          and(
-            eq(schema.otpCodes.phone, args.phone),
-            eq(schema.otpCodes.consumed, 0),
-          ),
-        )
-        .orderBy(desc(schema.otpCodes.id))
-        .limit(1);
-      const otp = codes[0];
-      if (!otp || otp.code !== args.code) {
-        throw new Error(
-          "Wrong OTP. Check the code shown on screen and try again.",
-        );
-      }
-      if (otp.expiresAt < now) {
-        throw new Error("That OTP has expired. Request a new one.");
-      }
-      const stmts: any[] = [
-        db
-          .update(schema.otpCodes)
-          .set({ consumed: 1 })
-          .where(eq(schema.otpCodes.id, otp.id)),
-        db
+      const passwordError = validateNewPassword(args.newPassword);
+      if (passwordError) throw new Error(passwordError);
+      const newPasswordHash = await hashPassword(args.newPassword);
+      const genericError = () =>
+        new Error("Wrong or expired OTP. Request a new code and try again.");
+      await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(schema.users)
+          .where(eq(schema.users.phone, args.phone))
+          .limit(1)
+          .for("update");
+        const user = rows[0];
+        const consumed = await consumeOtpTx(tx, args.phone, "reset", args.code, now);
+        if (!user || !consumed) throw genericError();
+        await tx
           .update(schema.users)
-          .set({ passwordHash: hashPassword(args.newPassword) })
-          .where(eq(schema.users.id, user.id)),
-        notifyStmt(
-          db,
+          .set({ passwordHash: newPasswordHash })
+          .where(eq(schema.users.id, user.id));
+        await tx
+          .update(schema.sessions)
+          .set({ revokedAt: now })
+          .where(
+            and(
+              eq(schema.sessions.userId, user.id),
+              sql`${schema.sessions.revokedAt} IS NULL`,
+            ),
+          );
+        await notifyStmt(
+          tx,
           user.id,
           "account",
           "Password reset",
-          "Your account password was reset. If this wasn't you, reset it again right away from the login popup.",
+          "Your account password was reset and previous sessions were signed out. If this wasn't you, reset it again right away from the login popup.",
           now,
-        ),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+        );
+      });
       return { ok: true };
     },
   }),
@@ -1353,9 +1786,72 @@ export const Actions = {
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await db
-        .delete(schema.sessions)
-        .where(eq(schema.sessions.token, args.token));
+        .update(schema.sessions)
+        .set({ revokedAt: Date.now() })
+        .where(eq(schema.sessions.tokenHash, hashBearerToken(args.token)));
       return { ok: true };
+    },
+  }),
+
+  getOperationStatus: defineAction({
+    description:
+      "Returns the committed result of a previously submitted idempotent operation for the authenticated player/admin actor, by scope and idempotency key. Use after a timeout or lost response: completed returns the original result JSON; not_found means no committed operation exists for that actor/key yet, so retrying the original request with the same key is safe and executes at most once.",
+    request: z.object({
+      token: z.string().min(1),
+      scope: z.enum([
+        "place_buy", "request_withdrawal", "qr_send", "admin_qr_send",
+        "adjust_balance", "admin_claim_action", "set_override",
+        "clear_override", "send_broadcast", "set_claim_limit",
+      ]),
+      idempotencyKey: z.string().trim().min(8).max(128),
+    }),
+    response: z.object({
+      status: z.enum(["completed", "not_found"]),
+      scope: z.string(),
+      idempotencyKey: z.string(),
+      resultJson: z.string().nullable(),
+      createdAt: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      // Resolve the same actor key the mutation used. Admin scopes
+      // require a valid admin session; player scopes a player session.
+      const adminScopes = new Set([
+        "admin_qr_send", "adjust_balance", "admin_claim_action",
+        "set_override", "clear_override", "send_broadcast", "set_claim_limit",
+      ]);
+      let actorKey: string;
+      if (adminScopes.has(args.scope)) {
+        actorKey = await requireAdmin(db, args.token);
+      } else {
+        const user = await userForToken(db, args.token);
+        if (!user) throw new Error("Log in to check this operation.");
+        actorKey = `user:${user.id}`;
+      }
+      const rows = await db.select().from(schema.idempotencyKeys)
+        .where(and(
+          eq(schema.idempotencyKeys.scope, args.scope),
+          eq(schema.idempotencyKeys.actorKey, actorKey),
+          eq(schema.idempotencyKeys.key, args.idempotencyKey),
+        ))
+        .limit(1);
+      const row = rows[0];
+      if (!row || !row.resultJson) {
+        return {
+          status: "not_found" as const,
+          scope: args.scope,
+          idempotencyKey: args.idempotencyKey,
+          resultJson: null,
+          createdAt: row?.createdAt ?? null,
+        };
+      }
+      return {
+        status: "completed" as const,
+        scope: args.scope,
+        idempotencyKey: args.idempotencyKey,
+        resultJson: row.resultJson,
+        createdAt: row.createdAt,
+      };
     },
   }),
 
@@ -1412,119 +1908,93 @@ export const Actions = {
       // Settle first, then read the user, so a win credited by this very
       // call is already in the balance we return.
       const sync = await syncRounds(db, now);
-      const user = await userForToken(db, args.token);
-      if (user) await touchPresence(db, args.token, now);
-
-      const settled = await db
-        .select()
-        .from(schema.rounds)
-        .where(eq(schema.rounds.status, "settled"))
-        .orderBy(desc(schema.rounds.id))
-        .limit(8);
-      const summaries = [];
-      for (const r of settled) {
-        summaries.push(await roundSummary(db, r, user?.id ?? null));
+      const sessionUser = await userSessionForToken(db, args.token);
+      const user = sessionUser?.user ?? null;
+      if (user && (sessionUser?.lastSeenAt ?? 0) <= now - 60_000) {
+        await touchPresence(db, args.token, now);
       }
-      // Every draw declared today, from the rounds table directly —
-      // no history cap, no login requirement. syncRounds above already
-      // backfilled + settled any missing past slot, so this is complete.
       const todayParts = istParts(now);
       const todayDayStartUtc =
         Date.UTC(todayParts.y, todayParts.m, todayParts.d) - IST_OFFSET_MS;
-      const slotStarts = new Set<number>();
+      const slotStarts: number[] = [];
       for (let min = DRAW_START_MIN; min <= DRAW_END_MIN; min += 30) {
-        slotStarts.add(todayDayStartUtc + (min - 27) * 60_000);
+        slotStarts.push(todayDayStartUtc + (min - 27) * 60_000);
       }
-      // Query by exact slot startsAt, NOT by a time range + limit: the
-      // live DB still holds ~1,500 legacy 23-second rounds inside today's
-      // range, so a range query with limit(100) returns only legacy rows
-      // (arbitrary order) and the filter then drops them all — live
-      // returned 0 declared draws. inArray matches at most 75 rows.
-      const declaredRows = await db
-        .select()
-        .from(schema.rounds)
-        .where(
-          and(
+      const currentRoundIds = sync.rounds.map((r) => r.id);
+      // Independent reads in parallel; no private data is cached.
+      const [settled, declaredRows, visibleRows] = await Promise.all([
+        db.select().from(schema.rounds)
+          .where(eq(schema.rounds.status, "settled"))
+          .orderBy(desc(schema.rounds.id)).limit(8),
+        db.select({ startsAt: schema.rounds.startsAt }).from(schema.rounds)
+          .where(and(
             eq(schema.rounds.status, "settled"),
-            inArray(schema.rounds.startsAt, [...slotStarts]),
-          ),
-        );
+            inArray(schema.rounds.startsAt, slotStarts),
+          )),
+        currentRoundIds.length === 0
+          ? Promise.resolve([] as { roundId: number; digit: number; entries: number; stake: number; myEntries: number; myStake: number }[])
+          : db.select({
+              roundId: schema.bets.roundId,
+              digit: schema.bets.digit,
+              entries: sql<number>`count(*)::int`,
+              stake: sql<number>`coalesce(sum(${schema.bets.stake}),0)::int`,
+              myEntries: sql<number>`count(*) filter (where ${schema.bets.userId} = ${user?.id ?? -1})::int`,
+              myStake: sql<number>`coalesce(sum(${schema.bets.stake}) filter (where ${schema.bets.userId} = ${user?.id ?? -1}),0)::int`,
+            }).from(schema.bets)
+            .where(and(
+              inArray(schema.bets.roundId, currentRoundIds),
+              lte(schema.bets.createdAt, now),
+            ))
+            .groupBy(schema.bets.roundId, schema.bets.digit),
+      ]);
+      const summaries = await roundSummaries(db, settled, user?.id ?? null);
       const declaredDrawAts = [
-        ...new Set(
-          // Map back to the SLOT's draw time (startsAt + 27 min), not the
-          // round's own drawAtOf: one live slot's round is a repurposed
-          // legacy 23-second round whose drawAtOf is 16:03:23 instead of
-          // 16:30:00, which added a 26th phantom entry that matches no
-          // slot. The slot time is what the schedule grid matches on.
-          declaredRows.map((r) => r.startsAt + BETTING_MS + BET_LOCK_MS),
-        ),
+        ...new Set(declaredRows.map((r) => r.startsAt + BETTING_MS + BET_LOCK_MS)),
       ].sort((a, b) => a - b);
-
-      const games = [];
-      for (const game of GAMES) {
+      const visibleByRound = new Map<number, typeof visibleRows>();
+      for (const row of visibleRows) {
+        const list = visibleByRound.get(row.roundId) ?? [];
+        list.push(row);
+        visibleByRound.set(row.roundId, list);
+      }
+      const games = GAMES.map((game) => {
         const round = roundForGame(sync, game) ?? null;
-        let counts = new Array<number>(10).fill(0);
-        let stakes = new Array<number>(10).fill(0);
-        let myEntries: { digit: number; entries: number; stake: number }[] = [];
-        let lastResult: Awaited<ReturnType<typeof roundSummary>> | null = null;
+        const counts = new Array<number>(10).fill(0);
+        const stakes = new Array<number>(10).fill(0);
+        const myEntries: { digit: number; entries: number; stake: number }[] = [];
+        let totalEntries = 0;
+        let totalPool = 0;
         if (round) {
-          // Live counts: only bets whose (simulated) arrival time has passed.
-          const visible = await db
-            .select()
-            .from(schema.bets)
-            .where(
-              and(
-                eq(schema.bets.roundId, round.id),
-                lte(schema.bets.createdAt, now),
-              ),
-            );
-          for (const b of visible) {
-            counts[b.digit] = (counts[b.digit] ?? 0) + 1;
-            stakes[b.digit] = (stakes[b.digit] ?? 0) + b.stake;
-          }
-          const myMap = new Map<number, { entries: number; stake: number }>();
-          if (user) {
-            for (const b of visible) {
-              if (b.userId !== user.id) continue;
-              const cur = myMap.get(b.digit) ?? { entries: 0, stake: 0 };
-              cur.entries += 1;
-              cur.stake += b.stake;
-              myMap.set(b.digit, cur);
+          for (const row of visibleByRound.get(round.id) ?? []) {
+            counts[row.digit] = row.entries;
+            stakes[row.digit] = row.stake;
+            totalEntries += row.entries;
+            totalPool += row.stake;
+            if (row.myEntries > 0) {
+              myEntries.push({ digit: row.digit, entries: row.myEntries, stake: row.myStake });
             }
           }
-          myEntries = [...myMap.entries()]
-            .map(([digit, v]) => ({ digit, entries: v.entries, stake: v.stake }))
-            .sort((a, b) => a.digit - b.digit);
-          lastResult = summaries.find((x) => x.game === game) ?? null;
-          games.push({
-            game,
-            name: GAME_META[game].name,
-            sub: GAME_META[game].sub,
-            round: {
-              id: round.id,
-              startsAt: round.startsAt,
-              endsAt: round.endsAt,
-              resultEndsAt: round.resultEndsAt,
-              drawAt: drawAtOf(round),
-              counts,
-              stakes,
-              totalEntries: visible.length,
-              totalPool: visible.reduce((a, b) => a + b.stake, 0),
-            },
-            myEntries,
-            lastResult,
-          });
-        } else {
-          games.push({
-            game,
-            name: GAME_META[game].name,
-            sub: GAME_META[game].sub,
-            round: null,
-            myEntries,
-            lastResult,
-          });
+          myEntries.sort((a, b) => a.digit - b.digit);
         }
-      }
+        return {
+          game,
+          name: GAME_META[game].name,
+          sub: GAME_META[game].sub,
+          round: round ? {
+            id: round.id,
+            startsAt: round.startsAt,
+            endsAt: round.endsAt,
+            resultEndsAt: round.resultEndsAt,
+            drawAt: drawAtOf(round),
+            counts,
+            stakes,
+            totalEntries,
+            totalPool,
+          } : null,
+          myEntries,
+          lastResult: summaries.find((x) => x.game === game) ?? null,
+        };
+      });
 
       return {
         serverNow: now,
@@ -1566,10 +2036,7 @@ export const Actions = {
         .where(eq(schema.rounds.status, "settled"))
         .orderBy(desc(schema.rounds.id))
         .limit(100);
-      const results = [];
-      for (const r of settled) {
-        results.push(await roundSummary(db, r, user?.id ?? null));
-      }
+      const results = await roundSummaries(db, settled, user?.id ?? null);
       return { results, totalKept: results.length, limit: 100 };
     },
   }),
@@ -1688,6 +2155,7 @@ export const Actions = {
         )
         .min(1)
         .max(10),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       balance: z.number(),
@@ -1711,9 +2179,6 @@ export const Actions = {
       if (!round || sync.phase === "closed") {
         throw new Error("Draws are closed. Draws run every 30 minutes from 09:00 AM to 09:00 PM IST — the next draw is at " + fmtDateTime(sync.nextDrawAt) + ".");
       }
-      if (now >= round.endsAt || round.status !== "open") {
-        throw new Error("Betting has locked for this draw. Wait for the next draw.");
-      }
       // One digit at most once per Buy, and a real selection.
       const seen = new Set<number>();
       for (const it of args.items) {
@@ -1723,71 +2188,87 @@ export const Actions = {
       const totalSlots = args.items.reduce((a, it) => a + it.slots, 0);
       if (totalSlots < 1) throw new Error("Type how many slots you want on a digit first, then press BUY.");
       const totalStake = totalSlots * BET_RUPEES;
-      const total = user.depositBalance + user.winningBalance;
-      if (total < totalStake) {
-        throw new Error(
-          `Not enough balance for ${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (₹${totalStake}). Your balance is ₹${total} — deposit money in Wallet to keep playing. Nothing was deducted.`,
-        );
-      }
-      // Deposit Amount first; Winning Amount only covers the shortfall.
-      const fromDeposit = Math.min(user.depositBalance, totalStake);
-      const fromWinning = totalStake - fromDeposit;
-      const newDeposit = user.depositBalance - fromDeposit;
-      const newWinning = user.winningBalance - fromWinning;
-      const newBalance = newDeposit + newWinning;
       const picked = args.items
         .map((it) => `${it.slots} on digit ${it.digit}`)
         .join(", ");
-      const stmts: any[] = [
-        db
-          .update(schema.users)
-          .set({
-            depositBalance: newDeposit,
-            winningBalance: newWinning,
-            balance: newBalance,
-          })
-          .where(eq(schema.users.id, user.id)),
-        ...args.items.flatMap((it) =>
-          Array.from({ length: it.slots }, () =>
-            db.insert(schema.bets).values({
-              roundId: round.id,
-              game: args.game,
-              userId: user.id,
-              digit: it.digit,
-              stake: BET_RUPEES,
-              isCrowd: 0,
-              createdAt: now,
-            }),
-          ),
-        ),
-        db.insert(schema.walletTxns).values({
-          userId: user.id,
-          kind: "bet",
-          amount: -totalStake,
-          balanceAfter: newBalance,
-          depositAfter: newDeposit,
-          winningAfter: newWinning,
-          ref: `round_${round.id}`,
-          note:
-            fromWinning > 0
-              ? `${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (${picked}) — ${gameName(args.game)} draw #${round.id} (₹${totalStake}; ₹${fromDeposit} from Deposit Amount + ₹${fromWinning} from Winning Amount)`
-              : `${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (${picked}) — ${gameName(args.game)} draw #${round.id} (₹${totalStake})`,
-          createdAt: now,
-        }),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+
+      // Idempotency key first, then the atomic draw lock, then the
+      // wallet lock. A retry with the same key/payload returns the
+      // original result; the debit, entries and ledger commit together.
+      const result = await runIdempotent(
+        db,
+        {
+          scope: "place_buy",
+          actorKey: `user:${user.id}`,
+          idempotencyKey: args.idempotencyKey,
+          payload: { game: args.game, items: args.items },
+          now,
+        },
+        async (tx, idempotencyKey) => {
+          const lockedRound = await lockRound(tx, round.id);
+          const lockedAt = Date.now();
+          if (
+            !lockedRound ||
+            lockedRound.game !== args.game ||
+            lockedRound.status !== "open" ||
+            lockedAt >= lockedRound.endsAt
+          ) {
+            throw new Error("Betting has locked for this draw. Wait for the next draw.");
+          }
+          const lockedUser = await lockUser(tx, user.id);
+          if (!lockedUser) throw new Error("Log in with your mobile number to play.");
+          const total = lockedUser.depositBalance + lockedUser.winningBalance;
+          if (total < totalStake) {
+            throw new Error(
+              `Not enough balance for ${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (₹${totalStake}). Your balance is ₹${total} — deposit money in Wallet to keep playing. Nothing was deducted.`,
+            );
+          }
+          // Deposit Amount first; Winning Amount only covers the shortfall.
+          const fromDeposit = Math.min(lockedUser.depositBalance, totalStake);
+          const fromWinning = totalStake - fromDeposit;
+          const debited = await applyWalletDelta(tx, {
+            user: lockedUser,
+            depositDelta: -fromDeposit,
+            winningDelta: -fromWinning,
+            kind: "bet",
+            ref: `round_${lockedRound.id}`,
+            note:
+              fromWinning > 0
+                ? `${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (${picked}) — ${gameName(args.game)} draw #${lockedRound.id} (₹${totalStake}; ₹${fromDeposit} from Deposit Amount + ₹${fromWinning} from Winning Amount)`
+                : `${totalSlots} ${totalSlots === 1 ? "entry" : "entries"} (${picked}) — ${gameName(args.game)} draw #${lockedRound.id} (₹${totalStake})`,
+            now: lockedAt,
+            idempotencyKey,
+            actorType: "player",
+            actorId: `user:${user.id}`,
+            reason: "BUY entry",
+          });
+          await tx.insert(schema.bets).values(
+            args.items.flatMap((it) =>
+              Array.from({ length: it.slots }, () => ({
+                roundId: lockedRound.id,
+                game: args.game,
+                userId: lockedUser.id,
+                digit: it.digit,
+                stake: BET_RUPEES,
+                isCrowd: 0,
+                createdAt: lockedAt,
+              })),
+            ),
+          );
+          return {
+            balance: debited.balanceAfter,
+            depositBalance: debited.depositAfter,
+            winningBalance: debited.winningAfter,
+            roundId: lockedRound.id,
+            game: args.game,
+            items: args.items,
+            totalSlots,
+            totalStake,
+          };
+        },
+      );
       ctx.invalidateQueries();
-      return {
-        balance: newBalance,
-        depositBalance: newDeposit,
-        winningBalance: newWinning,
-        roundId: round.id,
-        game: args.game,
-        items: args.items,
-        totalSlots,
-        totalStake,
-      };
+      return result;
     },
   }),
 
@@ -1829,6 +2310,7 @@ export const Actions = {
         .string()
         .trim()
         .regex(/^[\w.\-]{2,}@[a-zA-Z]{2,}$/, "Enter a valid UPI ID like name@okhdfcbank"),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       balance: z.number(),
@@ -1839,92 +2321,133 @@ export const Actions = {
       status: z.string(),
       claimsUsed: z.number(),
       claimsLimit: z.number(),
+      receiptId: z.string(),
+      receiptPdfBase64: z.string(),
+      receiptQrPayload: z.string(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
       const user = await userForToken(db, args.token);
       if (!user) throw new Error("Log in first to claim your winnings.");
-      // Gate 1: claims open only when the Winning Amount is MORE than ₹150.
-      if (user.winningBalance <= CLAIM_MIN_WINNING) {
-        throw new Error(
-          `Claims open only when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}. Your Winning Amount is ₹${user.winningBalance} — you need ₹${CLAIM_MIN_WINNING + 1 - user.winningBalance} more in winnings before you can claim. Your Deposit Amount (₹${user.depositBalance}) can never be claimed, no matter how large it is.`,
-        );
-      }
-      // Gate 2: the player's effective claim limit (admin-set for this
-      // user, or the default) in any rolling 12-hour window.
-      const info = await claimInfo(db, user, now);
-      if (info.claimsUsed >= info.claimsLimit) {
-        throw new Error(
-          `Claim limit reached: you have used ${info.claimsUsed} of ${info.claimsLimit} claims in the last 12 hours. Your next claim becomes available at ${info.nextClaimAt ? fmtDateTime(info.nextClaimAt) : "later"} (when your oldest claim in the window is 12 hours old).`,
-        );
-      }
-      // Only the Winning Amount can ever be claimed.
-      if (args.amount > user.winningBalance) {
-        throw new Error(
-          `You can claim only from your Winning Amount (₹${user.winningBalance}). Your Deposit Amount (₹${user.depositBalance}) can never be claimed or withdrawn.`,
-        );
-      }
-      const ref = randomRef("pout");
-      const newWinning = user.winningBalance - args.amount;
-      const newBalance = user.depositBalance + newWinning;
-      const inserted = await db
-        .insert(schema.withdrawals)
-        .values({
-          userId: user.id,
-          amount: args.amount,
-          upiId: args.upiId,
-          status: "processing",
-          ref,
-          createdAt: now,
-          paidAt: null,
-        })
-        .returning({ id: schema.withdrawals.id });
-      const w = inserted[0];
-      if (!w) throw new Error("Could not start the withdrawal");
-      const claimsUsedNow = info.claimsUsed + 1;
-      const stmts: any[] = [
-        db
-          .update(schema.users)
-          .set({
-            winningBalance: newWinning,
-            balance: newBalance,
-            upiId: args.upiId,
-          })
-          .where(eq(schema.users.id, user.id)),
-        db.insert(schema.walletTxns).values({
-          userId: user.id,
-          kind: "withdraw",
-          amount: -args.amount,
-          balanceAfter: newBalance,
-          depositAfter: user.depositBalance,
-          winningAfter: newWinning,
-          ref,
-          note: `Claim from Winning Amount to ${args.upiId}`,
-          createdAt: now,
-        }),
-        notifyStmt(
-          db,
-          user.id,
-          "withdraw_processing",
-          `Claim processing: ₹${args.amount}`,
-          `Your claim of ₹${args.amount} from your Winning Amount to ${args.upiId} is Processing. It will flip to Paid in a few seconds. Ref ${ref}. Claims used in the last 12 hours: ${claimsUsedNow} of ${info.claimsLimit}.`,
+      const result = await runIdempotent(
+        db,
+        {
+          scope: "request_withdrawal",
+          actorKey: `user:${user.id}`,
+          idempotencyKey: args.idempotencyKey,
+          payload: { amount: args.amount, upiId: args.upiId },
           now,
-        ),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+        },
+        async (tx, idempotencyKey) => {
+          // Lock the wallet before checking balance or the rolling claim
+          // limit, so concurrent claims serialise on this user row.
+          const lockedUser = await lockUser(tx, user.id);
+          if (!lockedUser) throw new Error("Log in first to claim your winnings.");
+          if (lockedUser.winningBalance <= CLAIM_MIN_WINNING) {
+            throw new Error(
+              `Claims open only when your Winning Amount is more than ₹${CLAIM_MIN_WINNING}. Your Winning Amount is ₹${lockedUser.winningBalance} — you need ₹${CLAIM_MIN_WINNING + 1 - lockedUser.winningBalance} more in winnings before you can claim. Your Deposit Amount (₹${lockedUser.depositBalance}) can never be claimed, no matter how large it is.`,
+            );
+          }
+          const info = await claimInfo(tx, lockedUser, now);
+          if (info.claimsUsed >= info.claimsLimit) {
+            throw new Error(
+              `Claim limit reached: you have used ${info.claimsUsed} of ${info.claimsLimit} claims in the last 12 hours. Your next claim becomes available at ${info.nextClaimAt ? fmtDateTime(info.nextClaimAt) : "later"} (when your oldest claim in the window is 12 hours old).`,
+            );
+          }
+          if (args.amount > lockedUser.winningBalance) {
+            throw new Error(
+              `You can claim only from your Winning Amount (₹${lockedUser.winningBalance}). Your Deposit Amount (₹${lockedUser.depositBalance}) can never be claimed or withdrawn.`,
+            );
+          }
+          const ref = randomRef("pout");
+          const receiptId = `EW-${now.toString(36).toUpperCase()}-${randomBytes(4).toString("hex").toUpperCase()}`;
+          const qrToken = randomBytes(32).toString("base64url");
+          // Debit + immutable ledger first, then create the claim linked
+          // to that exact ledger row. All of it is one transaction: any
+          // failure rolls back wallet, ledger, claim, event and
+          // idempotency record together.
+          const debited = await applyWalletDelta(tx, {
+            user: lockedUser,
+            winningDelta: -args.amount,
+            kind: "withdraw",
+            ref,
+            note: `Claim from Winning Amount to ${args.upiId}`,
+            now,
+            idempotencyKey,
+            actorType: "player",
+            actorId: `user:${lockedUser.id}`,
+            reason: "Winning Amount claim",
+          });
+          const inserted = await tx
+            .insert(schema.withdrawals)
+            .values({
+              userId: lockedUser.id,
+              amount: args.amount,
+              upiId: args.upiId,
+              status: "processing",
+              ref,
+              idempotencyKey,
+              walletTxnId: debited.ledgerId,
+              createdAt: now,
+              paidAt: null,
+              receiptId,
+              qrTokenHash: receiptTokenHash(qrToken),
+              receiptExpiresAt: now + RECEIPT_TTL_MS,
+            })
+            .returning();
+          const w = inserted[0];
+          if (!w) throw new Error("Could not start the withdrawal");
+          await recordClaimEvent(
+            tx,
+            w,
+            "create",
+            "",
+            "processing",
+            "player",
+            `user:${lockedUser.id}`,
+            "Winning Amount claim",
+            `${idempotencyKey}:create`,
+            now,
+          );
+          await tx
+            .update(schema.users)
+            .set({ upiId: args.upiId })
+            .where(eq(schema.users.id, lockedUser.id));
+          const claimsUsedNow = info.claimsUsed + 1;
+          await notifyStmt(
+            tx,
+            lockedUser.id,
+            "withdraw_processing",
+            `Claim processing: ₹${args.amount}`,
+            `Your claim of ₹${args.amount} from your Winning Amount to ${args.upiId} is Processing. It will flip to Paid in a few seconds. Ref ${ref}. Claims used in the last 12 hours: ${claimsUsedNow} of ${info.claimsLimit}.`,
+            now,
+          );
+          return {
+            balance: debited.balanceAfter,
+            depositBalance: debited.depositAfter,
+            winningBalance: debited.winningAfter,
+            withdrawalId: w.id,
+            ref,
+            status: "processing",
+            claimsUsed: claimsUsedNow,
+            claimsLimit: info.claimsLimit,
+            receiptId,
+            receiptPdfBase64: buildReceiptPdf({
+              receiptId,
+              playerName: lockedUser.name,
+              playerMaskedId: maskedPlayerId(lockedUser),
+              amount: args.amount,
+              createdAt: now,
+              statusLabel: receiptStatusLabel("processing"),
+              qrPayload: `endingworld:receipt:${receiptId}:${qrToken}`,
+            }).toString("base64"),
+            receiptQrPayload: `endingworld:receipt:${receiptId}:${qrToken}`,
+          };
+        },
+      );
       ctx.invalidateQueries();
-      return {
-        balance: newBalance,
-        depositBalance: user.depositBalance,
-        winningBalance: newWinning,
-        withdrawalId: w.id,
-        ref,
-        status: "processing",
-        claimsUsed: claimsUsedNow,
-        claimsLimit: info.claimsLimit,
-      };
+      return result;
     },
   }),
 
@@ -1967,6 +2490,9 @@ export const Actions = {
           ref: z.string(),
           createdAt: z.number(),
           paidAt: z.number().nullable(),
+          receiptId: z.string().nullable(),
+          statusLabel: z.string(),
+          collectedAt: z.number().nullable(),
         }),
       ),
     }),
@@ -2024,6 +2550,9 @@ export const Actions = {
           ref: w.ref,
           createdAt: w.createdAt,
           paidAt: w.paidAt,
+          receiptId: w.receiptId,
+          statusLabel: receiptStatusLabel(w.status),
+          collectedAt: w.collectedAt,
         })),
       };
     },
@@ -2130,14 +2659,12 @@ export const Actions = {
 
   openPlayerSide: defineAction({
     description:
-      "Player branch of the post-OTP choice shown only for the admin mobile number: takes the one-time grant issued by verifyOtp, consumes it, and issues a normal player session for that number (creating the player account on first use, with any profile fields supplied at signup). No password is involved on this branch — the admin panel branch is adminPasswordLogin.",
+      "Player branch of the post-OTP choice for the admin mobile number: atomically consumes the hashed one-time grant and issues a normal player session.",
     request: z.object({
       grant: z.string().min(1, "This sign-in has expired. Log in again."),
-      // Optional first-time profile capture, same fields and handling
-      // as verifyOtp: a malformed UPI ID is dropped, never blocking.
       name: z.string().trim().max(60).default(""),
       upiId: z.string().trim().max(60).default(""),
-      password: z.string().max(64).default(""),
+      password: z.string().max(MAX_PASSWORD_LENGTH).default(""),
     }),
     response: z.object({
       token: z.string(),
@@ -2146,28 +2673,35 @@ export const Actions = {
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      // Validate the optional password before consuming the grant, so
-      // a fixable form error doesn't burn the one-time grant.
-      const cleanPassword = args.password.trim();
-      if (cleanPassword && cleanPassword.length < 4) {
-        throw new Error("Password must be at least 4 characters.");
+      if (args.password) {
+        const passwordError = validateNewPassword(args.password);
+        if (passwordError) throw new Error(passwordError);
       }
-      const rows = await db
-        .select()
-        .from(schema.adminGrants)
-        .where(eq(schema.adminGrants.token, args.grant))
-        .limit(1);
-      const grant = rows[0];
-      if (!grant || grant.expiresAt < now) {
-        throw new Error(
-          "This sign-in has expired. Log in again to continue.",
-        );
+      const grantHash = hashBearerToken(args.grant);
+      const consumed = await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(schema.adminGrants)
+          .where(eq(schema.adminGrants.tokenHash, grantHash))
+          .limit(1)
+          .for("update");
+        const grant = rows[0];
+        if (!grant || grant.consumedAt !== null || grant.expiresAt <= now) return false;
+        const updated = await tx
+          .update(schema.adminGrants)
+          .set({ consumedAt: now })
+          .where(
+            and(
+              eq(schema.adminGrants.tokenHash, grantHash),
+              sql`${schema.adminGrants.consumedAt} IS NULL`,
+            ),
+          )
+          .returning({ tokenHash: schema.adminGrants.tokenHash });
+        return updated.length === 1;
+      });
+      if (!consumed) {
+        throw new Error("This sign-in has expired. Log in again to continue.");
       }
-      // Single-use across both branches: choosing the player side
-      // consumes the grant, so it can no longer open the admin panel.
-      await db
-        .delete(schema.adminGrants)
-        .where(eq(schema.adminGrants.token, args.grant));
       return await issuePlayerSession(
         db,
         ADMIN_PHONE,
@@ -2179,65 +2713,83 @@ export const Actions = {
 
   adminPasswordLogin: defineAction({
     description:
-      "Admin branch of the post-OTP choice for the admin mobile number: takes the one-time grant issued by verifyOtp plus the admin password, checks the password on the server only, and — when correct — consumes the grant and issues an admin session token. A wrong password is rejected with a generic message and issues nothing.",
+      "Admin branch of the post-OTP choice: atomically consumes the hashed one-time grant only when the server-side admin password is correct, then issues a hashed-at-rest admin session. Wrong attempts are counted on the grant row; the 5th consumes it.",
     request: z.object({
       grant: z.string().min(1, "Entry expired. Log in again."),
-      password: z.string().min(1, "Enter the password").max(64),
+      password: z.string().min(1, "Enter the password").max(MAX_PASSWORD_LENGTH),
     }),
     response: z.object({ ok: z.literal(true), token: z.string() }),
     async handler(ctx, args): Promise<{ ok: true; token: string }> {
       const db = ctx.db<typeof schema>();
       const now = Date.now();
-      const rows = await db
-        .select()
-        .from(schema.adminGrants)
-        .where(eq(schema.adminGrants.token, args.grant))
-        .limit(1);
-      const grant = rows[0];
-      if (!grant || grant.expiresAt < now) {
-        throw new Error(
-          "This sign-in has expired. Log in again to continue.",
-        );
-      }
-      if (!passwordMatches(args.password, ADMIN_PASSWORD)) {
-        // Generic on purpose: it confirms nothing about the password.
-        // 5th wrong attempt on this grant destroys the grant (lockout):
-        // a fresh OTP — and a fresh grant — is needed before the
-        // console password can be tried again.
-        const fails = (consoleFailHits.get(args.grant) ?? 0) + 1;
-        if (fails >= CONSOLE_FAIL_MAX) {
-          consoleFailHits.delete(args.grant);
-          await db
-            .delete(schema.adminGrants)
-            .where(eq(schema.adminGrants.token, args.grant));
-          throw new Error("Too many wrong attempts. This sign-in has expired — log in again to continue.");
+      const grantHash = hashBearerToken(args.grant);
+      const token = randomBearerToken("adm");
+      const outcome = await db.transaction(async (tx) => {
+        const rows = await tx
+          .select()
+          .from(schema.adminGrants)
+          .where(eq(schema.adminGrants.tokenHash, grantHash))
+          .limit(1)
+          .for("update");
+        const grant = rows[0];
+        if (!grant || grant.consumedAt !== null || grant.expiresAt <= now) {
+          return "expired" as const;
         }
-        consoleFailHits.set(args.grant, fails);
+        if (!constantTimeEqual(args.password, ADMIN_PASSWORD)) {
+          const attempts = grant.attempts + 1;
+          await tx
+            .update(schema.adminGrants)
+            .set({
+              attempts,
+              consumedAt: attempts >= CONSOLE_FAIL_MAX ? now : null,
+            })
+            .where(eq(schema.adminGrants.tokenHash, grantHash));
+          return attempts >= CONSOLE_FAIL_MAX
+            ? ("locked" as const)
+            : ("wrong" as const);
+        }
+        const updated = await tx
+          .update(schema.adminGrants)
+          .set({ consumedAt: now })
+          .where(
+            and(
+              eq(schema.adminGrants.tokenHash, grantHash),
+              sql`${schema.adminGrants.consumedAt} IS NULL`,
+            ),
+          )
+          .returning({ tokenHash: schema.adminGrants.tokenHash });
+        if (updated.length !== 1) return "expired" as const;
+        await tx.insert(schema.adminSessions).values({
+          tokenHash: hashBearerToken(token),
+          createdAt: now,
+          expiresAt: now + ADMIN_SESSION_TTL_MS,
+          revokedAt: null,
+        });
+        return "ok" as const;
+      });
+      if (outcome === "expired") {
+        throw new Error("This sign-in has expired. Log in again to continue.");
+      }
+      if (outcome === "locked") {
+        throw new Error("Too many wrong attempts. This sign-in has expired — log in again to continue.");
+      }
+      if (outcome === "wrong") {
         throw new Error("Incorrect password. Please try again.");
       }
-      consoleFailHits.delete(args.grant);
-      // Single-use: the grant is consumed before the session is issued.
-      await db
-        .delete(schema.adminGrants)
-        .where(eq(schema.adminGrants.token, args.grant));
-      const token = randomToken("adm");
-      await db.insert(schema.adminSessions).values({
-        token,
-        createdAt: now,
-      });
       return { ok: true, token };
     },
   }),
 
   adminLogout: defineAction({
-    description: "Ends the admin session for the given token.",
+    description: "Revokes the admin session for the given token.",
     request: z.object({ token: z.string().min(1) }),
     response: okResponse,
     async handler(ctx, args): Promise<z.infer<typeof okResponse>> {
       const db = ctx.db<typeof schema>();
       await db
-        .delete(schema.adminSessions)
-        .where(eq(schema.adminSessions.token, args.token));
+        .update(schema.adminSessions)
+        .set({ revokedAt: Date.now() })
+        .where(eq(schema.adminSessions.tokenHash, hashBearerToken(args.token)));
       return { ok: true };
     },
   }),
@@ -2245,7 +2797,12 @@ export const Actions = {
   getAdminState: defineAction({
     description:
       "Returns everything the Admin view shows, all from the same shared database the players use: the current 30-minute draw slot with the same draw ID/timer/result as the Player view, per-game live rounds with countdown and per-digit entry counts, projected auto winner and armed swap per game, round history with swap flags, the swap log, live statistics, the last 100 results, live presence, every registered user with Deposit/Winning amounts and claim-limit state, broadcasts, and withdrawals. Requires an admin session. Outside 09:00-21:00 IST draws are closed and nextDrawAt is the next 09:00 draw.",
-    request: z.object({ token: z.string().min(1) }),
+    request: z.object({
+      token: z.string().min(1),
+      userSearch: z.string().trim().max(100).default(""),
+      userPage: z.number().int().min(1).max(100000).default(1),
+      userPageSize: z.number().int().min(1).max(100).default(100),
+    }),
     response: z.object({
       serverNow: z.number(),
       phase: z.enum(["betting", "locked", "result", "closed"]),
@@ -2356,6 +2913,9 @@ export const Actions = {
           claimLimitUpdatedAt: z.number().nullable(),
         }),
       ),
+      usersTotal: z.number(),
+      userPage: z.number(),
+      userPageSize: z.number(),
       broadcasts: z.array(
         z.object({
           id: z.number(),
@@ -2371,12 +2931,27 @@ export const Actions = {
           id: z.number(),
           userId: z.number(),
           phone: z.string(),
+          name: z.string(),
           amount: z.number(),
           upiId: z.string(),
           status: z.string(),
           ref: z.string(),
+          walletTxnId: z.number().nullable(),
+          refundWalletTxnId: z.number().nullable(),
           createdAt: z.number(),
           paidAt: z.number().nullable(),
+          events: z.array(
+            z.object({
+              id: z.number(),
+              actorType: z.string(),
+              actorId: z.string(),
+              action: z.string(),
+              fromStatus: z.string(),
+              toStatus: z.string(),
+              reason: z.string(),
+              createdAt: z.number(),
+            }),
+          ),
         }),
       ),
       balanceAdjustments: z.array(
@@ -2436,82 +3011,72 @@ export const Actions = {
       const sync = await syncRounds(db, now);
       await settleWithdrawals(db, now);
 
-      // Per-game live state, all from the same shared rounds the
-      // players bet on, so admin and players can never disagree.
-      const games = [];
-      const allVisible: (typeof schema.bets.$inferSelect)[] = [];
-      for (const game of GAMES) {
+      // Per-game live state from one grouped query over current rounds.
+      const currentRoundIds = sync.rounds.map((r) => r.id);
+      const visibleRows = currentRoundIds.length === 0 ? [] : await db.select({
+        roundId: schema.bets.roundId,
+        digit: schema.bets.digit,
+        entries: sql<number>`count(*)::int`,
+        stake: sql<number>`coalesce(sum(${schema.bets.stake}),0)::int`,
+        playerEntries: sql<number>`count(*) filter (where ${schema.bets.isCrowd} <> 1)::int`,
+        crowdEntries: sql<number>`count(*) filter (where ${schema.bets.isCrowd} = 1)::int`,
+      }).from(schema.bets)
+        .where(and(inArray(schema.bets.roundId, currentRoundIds), lte(schema.bets.createdAt, now)))
+        .groupBy(schema.bets.roundId, schema.bets.digit);
+      const playingRows = currentRoundIds.length === 0 ? [] : await db.select({
+        userId: schema.bets.userId,
+      }).from(schema.bets)
+        .where(and(
+          inArray(schema.bets.roundId, currentRoundIds),
+          lte(schema.bets.createdAt, now),
+          ne(schema.bets.isCrowd, 1),
+          sql`${schema.bets.userId} IS NOT NULL`,
+        ))
+        .groupBy(schema.bets.userId);
+      const playingIds = new Set(playingRows.map((r) => r.userId).filter((id): id is number => id !== null));
+      const visibleByRound = new Map<number, typeof visibleRows>();
+      for (const row of visibleRows) {
+        const list = visibleByRound.get(row.roundId) ?? [];
+        list.push(row);
+        visibleByRound.set(row.roundId, list);
+      }
+      const games = GAMES.map((game) => {
         const round = roundForGame(sync, game) ?? null;
-        if (!round) {
-          games.push({
-            game,
-            name: GAME_META[game].name,
-            sub: GAME_META[game].sub,
-            round: null,
-          });
-          continue;
-        }
-        const visible = await db
-          .select()
-          .from(schema.bets)
-          .where(
-            and(
-              eq(schema.bets.roundId, round.id),
-              lte(schema.bets.createdAt, now),
-            ),
-          );
-        allVisible.push(...visible);
+        if (!round) return { game, name: GAME_META[game].name, sub: GAME_META[game].sub, round: null };
         const counts = new Array<number>(10).fill(0);
         const stakes = new Array<number>(10).fill(0);
         const playerCounts = new Array<number>(10).fill(0);
         const crowdCounts = new Array<number>(10).fill(0);
-        for (const b of visible) {
-          counts[b.digit] = (counts[b.digit] ?? 0) + 1;
-          stakes[b.digit] = (stakes[b.digit] ?? 0) + b.stake;
-          if (b.isCrowd === 1) {
-            crowdCounts[b.digit] = (crowdCounts[b.digit] ?? 0) + 1;
-          } else {
-            playerCounts[b.digit] = (playerCounts[b.digit] ?? 0) + 1;
-          }
+        let totalEntries = 0;
+        let totalPool = 0;
+        for (const row of visibleByRound.get(round.id) ?? []) {
+          counts[row.digit] = row.entries;
+          stakes[row.digit] = row.stake;
+          playerCounts[row.digit] = row.playerEntries;
+          crowdCounts[row.digit] = row.crowdEntries;
+          totalEntries += row.entries;
+          totalPool += row.stake;
         }
-        // What the auto logic would pick right now, from the visible counts.
         let projectedAutoDigit: number | null = null;
         for (let d = 0; d < 10; d++) {
           if ((counts[d] ?? 0) < 1) continue;
-          if (projectedAutoDigit === null) {
-            projectedAutoDigit = d;
-            continue;
-          }
+          if (projectedAutoDigit === null) { projectedAutoDigit = d; continue; }
           const c = counts[d] ?? 0;
           const ca = counts[projectedAutoDigit] ?? 0;
-          if (
-            c < ca ||
-            (c === ca && (stakes[d] ?? 0) < (stakes[projectedAutoDigit] ?? 0))
-          ) {
-            projectedAutoDigit = d;
-          }
+          if (c < ca || (c === ca && (stakes[d] ?? 0) < (stakes[projectedAutoDigit] ?? 0))) projectedAutoDigit = d;
         }
-        games.push({
+        return {
           game,
           name: GAME_META[game].name,
           sub: GAME_META[game].sub,
           round: {
-            id: round.id,
-            startsAt: round.startsAt,
-            endsAt: round.endsAt,
-            resultEndsAt: round.resultEndsAt,
-            drawAt: drawAtOf(round),
-            counts,
-            stakes,
-            playerCounts,
-            crowdCounts,
-            totalEntries: visible.length,
-            totalPool: visible.reduce((a, b) => a + b.stake, 0),
-            overrideDigit: round.overrideDigit,
-            projectedAutoDigit,
+            id: round.id, startsAt: round.startsAt, endsAt: round.endsAt,
+            resultEndsAt: round.resultEndsAt, drawAt: drawAtOf(round),
+            counts, stakes, playerCounts, crowdCounts, totalEntries, totalPool,
+            overrideDigit: round.overrideDigit, projectedAutoDigit,
           },
-        });
-      }
+        };
+      });
 
       const settled = await db
         .select()
@@ -2519,10 +3084,7 @@ export const Actions = {
         .where(eq(schema.rounds.status, "settled"))
         .orderBy(desc(schema.rounds.id))
         .limit(12);
-      const history = [];
-      for (const r of settled) {
-        history.push(await roundHistoryRow(db, r));
-      }
+      const history = await roundHistoryRows(db, settled);
 
       const log = await db
         .select()
@@ -2530,89 +3092,79 @@ export const Actions = {
         .orderBy(desc(schema.overrideLog.id))
         .limit(20);
 
-      // Live presence: a user is PLAYING when they have a real (non-crowd)
-      // entry in any current round; WATCHING when they are logged in
-      // (player session seen inside the presence window) but have not bet
-      // in the current draw; otherwise OFFLINE.
-      const playingIds = new Set<number>();
-      for (const b of allVisible) {
-        if (b.isCrowd !== 1 && b.userId !== null) playingIds.add(b.userId);
-      }
-      const recentSessions = await db
-        .select()
+      const recentSessionRows = await db.select({ userId: schema.sessions.userId })
         .from(schema.sessions)
-        .where(gte(schema.sessions.lastSeenAt, now - ONLINE_WINDOW_MS));
-      const sessionUserIds = new Set(recentSessions.map((s) => s.userId));
-      const onlineIds = new Set<number>([...sessionUserIds, ...playingIds]);
+        .where(and(gte(schema.sessions.lastSeenAt, now - ONLINE_WINDOW_MS), gt(schema.sessions.expiresAt, now), sql`${schema.sessions.revokedAt} IS NULL`))
+        .groupBy(schema.sessions.userId);
+      const onlineIds = new Set<number>([...recentSessionRows.map((r) => r.userId), ...playingIds]);
+      const playingCount = playingIds.size;
+      const onlineCount = onlineIds.size;
 
-      const allUsers = await db
-        .select()
-        .from(schema.users)
-        .orderBy(desc(schema.users.id))
-        .limit(100);
-      const registeredIds = new Set(allUsers.map((u) => u.id));
-      const playingCount = [...playingIds].filter((id) =>
-        registeredIds.has(id),
-      ).length;
-      const onlineCount = [...onlineIds].filter((id) =>
-        registeredIds.has(id),
-      ).length;
-
-      const recentClaims = await db
-        .select()
-        .from(schema.withdrawals)
-        .where(gte(schema.withdrawals.createdAt, now - CLAIM_WINDOW_MS));
-      const claimsUsedByUser = new Map<number, number>();
-      for (const c of recentClaims) {
-        claimsUsedByUser.set(
-          c.userId,
-          (claimsUsedByUser.get(c.userId) ?? 0) + 1,
-        );
-      }
-
-      const userRows = [];
-      for (const u of allUsers) {
-        const ub = await db
-          .select()
-          .from(schema.bets)
-          .where(eq(schema.bets.userId, u.id));
-        const wins = await db
-          .select()
-          .from(schema.walletTxns)
-          .where(
-            and(
-              eq(schema.walletTxns.userId, u.id),
-              eq(schema.walletTxns.kind, "win"),
-            ),
-          );
+      // Server-side search + pagination over the complete user dataset.
+      const search = args.userSearch.trim().toLowerCase();
+      const userWhere = search
+        ? sql`lower(${schema.users.name}) LIKE ${`%${search}%`} OR lower(${schema.users.phone}) LIKE ${`%${search}%`} OR lower(${schema.users.upiId}) LIKE ${`%${search}%`}`
+        : undefined;
+      const [usersTotalRow, allUsers] = await Promise.all([
+        db.select({ c: sql<number>`count(*)::int` }).from(schema.users).where(userWhere),
+        db.select().from(schema.users).where(userWhere)
+          .orderBy(desc(schema.users.id))
+          .limit(args.userPageSize)
+          .offset((args.userPage - 1) * args.userPageSize),
+      ]);
+      const usersTotal = usersTotalRow[0]?.c ?? 0;
+      const pageUserIds = allUsers.map((u) => u.id);
+      const [claimRows, betStats, winStats] = await Promise.all([
+        pageUserIds.length === 0 ? Promise.resolve([] as { userId: number; used: number }[]) :
+          db.select({
+            userId: schema.withdrawals.userId,
+            used: sql<number>`count(*)::int`,
+          }).from(schema.withdrawals)
+            .where(and(
+              inArray(schema.withdrawals.userId, pageUserIds),
+              gte(schema.withdrawals.createdAt, now - CLAIM_WINDOW_MS),
+              inArray(schema.withdrawals.status, ["processing", "approved", "paid"]),
+            ))
+            .groupBy(schema.withdrawals.userId),
+        pageUserIds.length === 0 ? Promise.resolve([] as { userId: number | null; entries: number; staked: number }[]) :
+          db.select({
+            userId: schema.bets.userId,
+            entries: sql<number>`count(*)::int`,
+            staked: sql<number>`coalesce(sum(${schema.bets.stake}),0)::int`,
+          }).from(schema.bets)
+            .where(inArray(schema.bets.userId, pageUserIds))
+            .groupBy(schema.bets.userId),
+        pageUserIds.length === 0 ? Promise.resolve([] as { userId: number; totalWins: number; won: number }[]) :
+          db.select({
+            userId: schema.walletTxns.userId,
+            totalWins: sql<number>`count(*)::int`,
+            won: sql<number>`coalesce(sum(${schema.walletTxns.amount}),0)::int`,
+          }).from(schema.walletTxns)
+            .where(and(inArray(schema.walletTxns.userId, pageUserIds), eq(schema.walletTxns.kind, "win")))
+            .groupBy(schema.walletTxns.userId),
+      ]);
+      const claimsUsedByUser = new Map(claimRows.map((r) => [r.userId, r.used]));
+      const betStatsByUser = new Map(betStats.map((r) => [r.userId, r]));
+      const winStatsByUser = new Map(winStats.map((r) => [r.userId, r]));
+      const userRows = allUsers.map((u) => {
         const limit = effectiveClaimLimit(u);
         const used = claimsUsedByUser.get(u.id) ?? 0;
-        userRows.push({
-          id: u.id,
-          phone: u.phone,
-          name: u.name,
-          upiId: u.upiId,
+        const bets = betStatsByUser.get(u.id);
+        const wins = winStatsByUser.get(u.id);
+        return {
+          id: u.id, phone: u.phone, name: u.name, upiId: u.upiId,
           balance: u.depositBalance + u.winningBalance,
-          depositBalance: u.depositBalance,
-          winningBalance: u.winningBalance,
-          entries: ub.length,
-          staked: ub.reduce((a, b) => a + b.stake, 0),
-          won: wins.reduce((a, t) => a + t.amount, 0),
-          totalWins: wins.length,
-          createdAt: u.createdAt,
-          lastLoginAt: u.lastLoginAt,
-          status: playingIds.has(u.id)
-            ? ("playing" as const)
-            : onlineIds.has(u.id)
-              ? ("watching" as const)
-              : ("offline" as const),
-          claimLimit: limit,
-          claimLimitCustom: u.claimLimit !== null,
-          claimsUsed12h: used,
-          claimsRemaining: Math.max(0, limit - used),
+          depositBalance: u.depositBalance, winningBalance: u.winningBalance,
+          entries: bets?.entries ?? 0, staked: bets?.staked ?? 0,
+          won: wins?.won ?? 0, totalWins: wins?.totalWins ?? 0,
+          createdAt: u.createdAt, lastLoginAt: u.lastLoginAt,
+          status: playingIds.has(u.id) ? ("playing" as const)
+            : onlineIds.has(u.id) ? ("watching" as const) : ("offline" as const),
+          claimLimit: limit, claimLimitCustom: u.claimLimit !== null,
+          claimsUsed12h: used, claimsRemaining: Math.max(0, limit - used),
           claimLimitUpdatedAt: u.claimLimitUpdatedAt,
-        });
-      }
+        };
+      });
 
       const broadcastRows = await db
         .select()
@@ -2624,18 +3176,56 @@ export const Actions = {
         .select()
         .from(schema.withdrawals)
         .orderBy(desc(schema.withdrawals.id))
-        .limit(25);
-      const phoneById = new Map(allUsers.map((u) => [u.id, u.phone]));
+        .limit(100);
+      const claimUserIds = [...new Set(allWithdrawals.map((w) => w.userId))];
+      const claimUsers = claimUserIds.length
+        ? await db
+            .select()
+            .from(schema.users)
+            .where(inArray(schema.users.id, claimUserIds))
+        : [];
+      const claimUserById = new Map(claimUsers.map((u) => [u.id, u]));
+      const claimEvents = allWithdrawals.length
+        ? await db
+            .select()
+            .from(schema.claimEvents)
+            .where(
+              inArray(
+                schema.claimEvents.withdrawalId,
+                allWithdrawals.map((w) => w.id),
+              ),
+            )
+            .orderBy(asc(schema.claimEvents.id))
+        : [];
+      const eventsByClaim = new Map<number, typeof claimEvents>();
+      for (const event of claimEvents) {
+        const list = eventsByClaim.get(event.withdrawalId) ?? [];
+        list.push(event);
+        eventsByClaim.set(event.withdrawalId, list);
+      }
       const withdrawalRows = allWithdrawals.map((w) => ({
         id: w.id,
         userId: w.userId,
-        phone: phoneById.get(w.userId) ?? "",
+        phone: claimUserById.get(w.userId)?.phone ?? "",
+        name: claimUserById.get(w.userId)?.name ?? "",
         amount: w.amount,
         upiId: w.upiId,
         status: w.status,
         ref: w.ref,
+        walletTxnId: w.walletTxnId,
+        refundWalletTxnId: w.refundWalletTxnId,
         createdAt: w.createdAt,
         paidAt: w.paidAt,
+        events: (eventsByClaim.get(w.id) ?? []).map((event) => ({
+          id: event.id,
+          actorType: event.actorType,
+          actorId: event.actorId,
+          action: event.action,
+          fromStatus: event.fromStatus,
+          toStatus: event.toStatus,
+          reason: event.reason,
+          createdAt: event.createdAt,
+        })),
       }));
 
       const settledAgg = await db
@@ -2648,7 +3238,7 @@ export const Actions = {
         .from(schema.rounds)
         .where(eq(schema.rounds.status, "settled"));
       const agg = settledAgg[0] ?? { rounds: 0, entries: 0, pool: 0, payout: 0 };
-      const pending = allWithdrawals.filter((w) => w.status === "processing");
+      const pending = allWithdrawals.filter((w) => w.status === "processing" || w.status === "approved");
 
       const last100Rounds = await db
         .select()
@@ -2679,30 +3269,31 @@ export const Actions = {
         settledAt: number | null;
       }[] = [];
 
+      const last100BetRows = last100Rounds.length === 0 ? [] : await db.select({
+        roundId: schema.bets.roundId, digit: schema.bets.digit,
+        entries: sql<number>`count(*)::int`,
+      }).from(schema.bets)
+        .where(inArray(schema.bets.roundId, last100Rounds.map((r) => r.id)))
+        .groupBy(schema.bets.roundId, schema.bets.digit);
+      const last100ByRound = new Map<number, typeof last100BetRows>();
+      for (const row of last100BetRows) {
+        last100DigitCounts[row.digit] = (last100DigitCounts[row.digit] ?? 0) + row.entries;
+        const list = last100ByRound.get(row.roundId) ?? [];
+        list.push(row);
+        last100ByRound.set(row.roundId, list);
+      }
       for (const r of last100Rounds) {
-        const rbets = await db
-          .select()
-          .from(schema.bets)
-          .where(eq(schema.bets.roundId, r.id));
         let winnersCount = 0;
-        for (const b of rbets) {
-          last100DigitCounts[b.digit] = (last100DigitCounts[b.digit] ?? 0) + 1;
-          if (r.finalDigit !== null && b.digit === r.finalDigit) winnersCount++;
+        for (const row of last100ByRound.get(r.id) ?? []) {
+          if (r.finalDigit !== null && row.digit === r.finalDigit) winnersCount += row.entries;
         }
         if (r.finalDigit !== null) {
-          last100WinningDigitCounts[r.finalDigit] =
-            (last100WinningDigitCounts[r.finalDigit] ?? 0) + 1;
+          last100WinningDigitCounts[r.finalDigit] = (last100WinningDigitCounts[r.finalDigit] ?? 0) + 1;
         }
         lastResults.push({
-          id: r.id,
-          game: r.game as GameId,
-          winningDigit: r.finalDigit,
-          totalEntries: r.totalEntries,
-          totalPool: r.totalPool,
-          winnersCount,
-          payoutTotal: r.payoutTotal,
-          startsAt: r.startsAt,
-          drawAt: drawAtOf(r),
+          id: r.id, game: r.game as GameId, winningDigit: r.finalDigit,
+          totalEntries: r.totalEntries, totalPool: r.totalPool, winnersCount,
+          payoutTotal: r.payoutTotal, startsAt: r.startsAt, drawAt: drawAtOf(r),
           settledAt: r.settledAt,
         });
       }
@@ -2718,8 +3309,12 @@ export const Actions = {
         .from(schema.balanceAdjustments)
         .orderBy(desc(schema.balanceAdjustments.id))
         .limit(25);
+      const adjustmentUserIds = [...new Set(adjustmentRows.map((a) => a.userId))];
+      const adjustmentUsers = adjustmentUserIds.length === 0 ? [] : await db.select()
+        .from(schema.users).where(inArray(schema.users.id, adjustmentUserIds));
+      const adjustmentUserById = new Map(adjustmentUsers.map((u) => [u.id, u]));
       const balanceAdjustments = adjustmentRows.map((a) => {
-        const u = allUsers.find((x) => x.id === a.userId);
+        const u = adjustmentUserById.get(a.userId);
         return {
           id: a.id,
           userId: a.userId,
@@ -2764,43 +3359,38 @@ export const Actions = {
       const todayPayout = todayRounds.reduce((a, r) => a + r.payoutTotal, 0);
       const finishedDrawsToday = new Set(todayRounds.map((r) => r.startsAt)).size;
 
-      const recentBetRows = await db
-        .select()
-        .from(schema.bets)
+      const recentBetRows = await db.select({
+        bet: schema.bets,
+        phone: schema.users.phone,
+        name: schema.users.name,
+        roundStatus: schema.rounds.status,
+        finalDigit: schema.rounds.finalDigit,
+      }).from(schema.bets)
+        .innerJoin(schema.users, eq(schema.users.id, schema.bets.userId))
+        .innerJoin(schema.rounds, eq(schema.rounds.id, schema.bets.roundId))
         .where(ne(schema.bets.isCrowd, 1))
         .orderBy(desc(schema.bets.id))
         .limit(25);
-      const recentBets = [];
-      for (const b of recentBetRows) {
-        if (b.userId === null) continue;
-        const u = allUsers.find((x) => x.id === b.userId);
-        const rrows = await db
-          .select()
-          .from(schema.rounds)
-          .where(eq(schema.rounds.id, b.roundId))
-          .limit(1);
-        const round = rrows[0];
-        recentBets.push({
-          id: b.id,
-          userId: b.userId,
-          phone: u?.phone ?? "",
-          name: u?.name ?? "",
-          game: b.game as GameId,
-          roundId: b.roundId,
-          digit: b.digit,
-          stake: b.stake,
-          roundStatus: round?.status ?? "",
-          finalDigit: round?.finalDigit ?? null,
-          createdAt: b.createdAt,
-        });
-      }
+      const recentBets = recentBetRows
+        .filter((row) => row.bet.userId !== null)
+        .map((row) => ({
+          id: row.bet.id, userId: row.bet.userId as number,
+          phone: row.phone, name: row.name, game: row.bet.game as GameId,
+          roundId: row.bet.roundId, digit: row.bet.digit, stake: row.bet.stake,
+          roundStatus: row.roundStatus, finalDigit: row.finalDigit,
+          createdAt: row.bet.createdAt,
+        }));
       const recentWalletRows = await db
         .select()
         .from(schema.walletTxns)
         .orderBy(desc(schema.walletTxns.id))
         .limit(25);
+      const recentWalletUserIds = [...new Set(recentWalletRows.map((t) => t.userId))];
+      const recentWalletUsers = recentWalletUserIds.length === 0 ? [] : await db.select()
+        .from(schema.users).where(inArray(schema.users.id, recentWalletUserIds));
+      const recentWalletUserById = new Map(recentWalletUsers.map((u) => [u.id, u]));
       const recentWalletTxns = recentWalletRows.map((t) => {
-        const u = allUsers.find((x) => x.id === t.userId);
+        const u = recentWalletUserById.get(t.userId);
         return {
           id: t.id,
           userId: t.userId,
@@ -2870,6 +3460,9 @@ export const Actions = {
           watching: onlineCount - playingCount,
         },
         users: userRows,
+        usersTotal,
+        userPage: args.userPage,
+        userPageSize: args.userPageSize,
         broadcasts: broadcastRows.map((b) => ({
           id: b.id,
           title: b.title,
@@ -3032,6 +3625,8 @@ export const Actions = {
           and(
             eq(schema.sessions.userId, user.id),
             gte(schema.sessions.lastSeenAt, now - ONLINE_WINDOW_MS),
+            gt(schema.sessions.expiresAt, now),
+            sql`${schema.sessions.revokedAt} IS NULL`,
           ),
         )
         .limit(1);
@@ -3153,81 +3748,144 @@ export const Actions = {
         .min(1, "Write a message to send")
         .max(500),
       audience: z.enum(["all", "logged_in", "winning"]).default("all"),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       ok: z.literal(true),
+      broadcastId: z.number(),
       recipients: z.number(),
       audience: z.enum(["all", "logged_in", "winning"]),
       title: z.string(),
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(db, args.token);
+      const adminActorId = await requireAdmin(db, args.token);
       const now = Date.now();
-      const allUsers = await db.select().from(schema.users);
-      let recipients = allUsers;
-      if (args.audience === "winning") {
-        recipients = allUsers.filter((u) => u.winningBalance > 0);
-      } else if (args.audience === "logged_in") {
-        // Established live-presence definition: a valid (not expired)
-        // player session seen inside ONLINE_WINDOW_MS, or a real entry
-        // in the current draw (the same online set getAdminState uses).
-        const sync = await syncRounds(db, now);
-        const currentRoundIds = sync.rounds.map((r) => r.id);
-        const recentSessions = await db
-          .select()
-          .from(schema.sessions)
-          .where(
-            and(
+      // Sync first for logged_in presence; recipient selection and all
+      // inserts then commit atomically under the idempotency key.
+      const sync = args.audience === "logged_in" ? await syncRounds(db, now) : null;
+      const result = await runIdempotent(db, {
+        scope: "send_broadcast",
+        actorKey: adminActorId,
+        idempotencyKey: args.idempotencyKey,
+        payload: { title: args.title, message: args.message, audience: args.audience },
+        now,
+      }, async (tx, idempotencyKey) => {
+        const allUsers = await tx.select().from(schema.users);
+        let recipients = allUsers;
+        if (args.audience === "winning") {
+          recipients = allUsers.filter((u: any) => u.winningBalance > 0);
+        } else if (args.audience === "logged_in" && sync) {
+          const currentRoundIds = sync.rounds.map((r) => r.id);
+          const recentSessions = await tx.select({ userId: schema.sessions.userId })
+            .from(schema.sessions)
+            .where(and(
               gte(schema.sessions.lastSeenAt, now - ONLINE_WINDOW_MS),
-              gt(schema.sessions.createdAt, now - PLAYER_SESSION_TTL_MS),
-            ),
-          );
-        const loggedInIds = new Set(recentSessions.map((x) => x.userId));
-        if (currentRoundIds.length > 0) {
-          const currentBets = await db
-            .select()
-            .from(schema.bets)
-            .where(
-              and(
+              gt(schema.sessions.expiresAt, now),
+              sql`${schema.sessions.revokedAt} IS NULL`,
+            ))
+            .groupBy(schema.sessions.userId);
+          const loggedInIds = new Set(recentSessions.map((x: any) => x.userId));
+          if (currentRoundIds.length > 0) {
+            const currentBets = await tx.select({ userId: schema.bets.userId })
+              .from(schema.bets)
+              .where(and(
                 inArray(schema.bets.roundId, currentRoundIds),
                 ne(schema.bets.isCrowd, 1),
                 lte(schema.bets.createdAt, now),
-              ),
-            );
-          for (const b of currentBets) {
-            if (b.userId !== null) loggedInIds.add(b.userId);
+                sql`${schema.bets.userId} IS NOT NULL`,
+              ))
+              .groupBy(schema.bets.userId);
+            for (const b of currentBets) {
+              if (b.userId !== null) loggedInIds.add(b.userId);
+            }
           }
+          recipients = allUsers.filter((u: any) => loggedInIds.has(u.id));
         }
-        recipients = allUsers.filter((u) => loggedInIds.has(u.id));
-      }
-      const stmts: any[] = recipients.map((u) =>
-        db.insert(schema.notifications).values({
-          userId: u.id,
-          kind: "broadcast",
-          title: args.title,
-          body: args.message,
-          createdAt: now,
-        }),
-      );
-      stmts.push(
-        db.insert(schema.broadcasts).values({
+        const inserted = await tx.insert(schema.broadcasts).values({
           title: args.title,
           message: args.message,
           audience: args.audience,
           recipientCount: recipients.length,
+          actorId: adminActorId,
+          idempotencyKey,
           createdAt: now,
-        }),
-      );
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+        }).returning({ id: schema.broadcasts.id });
+        if (recipients.length > 0) {
+          await tx.insert(schema.notifications).values(recipients.map((u: any) => ({
+            userId: u.id,
+            kind: "broadcast" as const,
+            title: args.title,
+            body: args.message,
+            createdAt: now,
+          })));
+        }
+        return {
+          ok: true as const,
+          broadcastId: inserted[0]!.id,
+          recipients: recipients.length,
+          audience: args.audience,
+          title: args.title,
+        };
+      });
       ctx.invalidateQueries();
-      return {
-        ok: true as const,
-        recipients: recipients.length,
-        audience: args.audience,
-        title: args.title,
-      };
+      return result;
+    },
+  }),
+
+  adminClaimAction: defineAction({
+    description:
+      "Admin: controlled claim lifecycle transition. approve: processing -> approved. pay: approved -> paid only after verifying the linked wallet debit; no second wallet debit occurs. reject/cancel: processing -> rejected/cancelled with exactly one Winning Amount refund ledger entry. Every transition locks the claim, records admin actor/reason/event, and is idempotent. Requires an admin session.",
+    request: z.object({
+      token: z.string().min(1),
+      withdrawalId: z.number().int().positive(),
+      action: z.enum(["approve", "reject", "cancel", "pay"]),
+      reason: z.string().trim().max(200).default(""),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
+    }),
+    response: z.object({
+      ok: z.literal(true),
+      withdrawalId: z.number(),
+      ref: z.string(),
+      status: z.string(),
+      amount: z.number(),
+      walletTxnId: z.number().nullable(),
+      refundWalletTxnId: z.number().nullable(),
+      winningBalance: z.number().nullable(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const adminActorId = await requireAdmin(db, args.token);
+      const now = Date.now();
+      const result = await runIdempotent(
+        db,
+        {
+          scope: "admin_claim_action",
+          actorKey: adminActorId,
+          idempotencyKey: args.idempotencyKey,
+          payload: {
+            withdrawalId: args.withdrawalId,
+            action: args.action,
+            reason: args.reason,
+          },
+          now,
+        },
+        async (tx, idempotencyKey) => {
+          const claim = await lockClaim(tx, args.withdrawalId);
+          if (!claim) throw new Error("Claim not found.");
+          return transitionClaim(
+            tx,
+            claim,
+            args.action,
+            adminActorId,
+            args.reason,
+            idempotencyKey,
+            now,
+          );
+        },
+      );
+      ctx.invalidateQueries();
+      return result;
     },
   }),
 
@@ -3238,12 +3896,14 @@ export const Actions = {
       token: z.string().min(1),
       userIds: z
         .array(z.number().int().positive())
-        .min(1, "Select at least one user"),
+        .min(1, "Select at least one user")
+        .max(100, "Select at most 100 users at a time"),
       limit: z
         .number()
         .int()
         .min(1, "Claim limit must be at least 1")
         .max(100, "Claim limit can be at most 100"),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       ok: z.literal(true),
@@ -3255,42 +3915,37 @@ export const Actions = {
       args,
     ): Promise<{ ok: true; updated: number; limit: number }> {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(db, args.token);
+      const adminActorId = await requireAdmin(db, args.token);
       const now = Date.now();
-      const uniqueIds = [...new Set(args.userIds)];
-      const stmts: any[] = [];
-      let updated = 0;
-      for (const userId of uniqueIds) {
-        const rows = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.id, userId))
-          .limit(1);
-        const user = rows[0];
-        if (!user) continue;
-        updated++;
-        stmts.push(
-          db
-            .update(schema.users)
+      const uniqueIds = [...new Set(args.userIds)].sort((a, b) => a - b);
+      const result = await runIdempotent(db, {
+        scope: "set_claim_limit",
+        actorKey: adminActorId,
+        idempotencyKey: args.idempotencyKey,
+        payload: { userIds: uniqueIds, limit: args.limit },
+        now,
+      }, async (tx) => {
+        const locked = await lockUsers(tx, uniqueIds);
+        let updated = 0;
+        for (const userId of uniqueIds) {
+          const user = locked.get(userId);
+          if (!user) continue;
+          updated++;
+          await tx.update(schema.users)
             .set({ claimLimit: args.limit, claimLimitUpdatedAt: now })
-            .where(eq(schema.users.id, userId)),
-        );
-        stmts.push(
-          db.insert(schema.claimLimitChanges).values({
+            .where(eq(schema.users.id, userId));
+          await tx.insert(schema.claimLimitChanges).values({
             userId,
             previousLimit: effectiveClaimLimit(user),
             newLimit: args.limit,
             createdAt: now,
-          }),
-        );
-      }
-      if (updated === 0) {
-        throw new Error("None of the selected users exist anymore.");
-      }
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+          });
+        }
+        if (updated === 0) throw new Error("None of the selected users exist anymore.");
+        return { ok: true as const, updated, limit: args.limit };
+      });
       ctx.invalidateQueries();
-      return { ok: true, updated, limit: args.limit };
+      return result;
     },
   }),
 
@@ -3301,6 +3956,7 @@ export const Actions = {
       token: z.string().min(1),
       game: gameShape,
       digit: z.number().int().min(0).max(9),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       ok: z.literal(true),
@@ -3313,7 +3969,7 @@ export const Actions = {
       args,
     ): Promise<{ ok: true; roundId: number; game: GameId; digit: number }> {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(db, args.token);
+      const adminActorId = await requireAdmin(db, args.token);
       const now = Date.now();
       const sync = await syncRounds(db, now);
       const round = roundForGame(sync, args.game);
@@ -3322,34 +3978,60 @@ export const Actions = {
           "Draws are closed. Swaps are only allowed while a draw is open.",
         );
       }
-      if (now >= round.endsAt || round.status !== "open") {
-        throw new Error(
-          "The swap window for this draw has closed. Swaps are only allowed inside the betting window, up to 2 minutes before the draw — wait for the next draw.",
-        );
-      }
-      const stmts: any[] = [
-        db
+      // Idempotency key first, then the same atomic draw lock as
+      // BUY/settlement: recheck OPEN status and server cutoff from the
+      // locked row before swapping the result.
+      const result = await runIdempotent(db, {
+        scope: "set_override",
+        actorKey: adminActorId,
+        idempotencyKey: args.idempotencyKey,
+        payload: { game: args.game, digit: args.digit, roundId: round.id },
+        now,
+      }, async (tx, idempotencyKey) => {
+        const lockedRound = await lockRound(tx, round.id);
+        const lockedAt = Date.now();
+        if (
+          !lockedRound ||
+          lockedRound.game !== args.game ||
+          lockedRound.status !== "open" ||
+          lockedAt >= lockedRound.endsAt
+        ) {
+          throw new Error(
+            "The swap window for this draw has closed. Swaps are only allowed inside the betting window, up to 2 minutes before the draw — wait for the next draw.",
+          );
+        }
+        await tx
           .update(schema.rounds)
           .set({ overrideDigit: args.digit })
-          .where(eq(schema.rounds.id, round.id)),
-        db.insert(schema.overrideLog).values({
-          roundId: round.id,
+          .where(eq(schema.rounds.id, lockedRound.id));
+        await tx.insert(schema.overrideLog).values({
+          roundId: lockedRound.id,
           game: args.game,
           digit: args.digit,
-          createdAt: now,
-        }),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+          actorId: adminActorId,
+          idempotencyKey,
+          createdAt: lockedAt,
+        });
+        return {
+          ok: true as const,
+          roundId: lockedRound.id,
+          game: args.game,
+          digit: args.digit,
+        };
+      });
       ctx.invalidateQueries();
-      return { ok: true, roundId: round.id, game: args.game, digit: args.digit };
+      return result;
     },
   }),
 
   clearOverride: defineAction({
     description:
       "Admin: removes an armed swap from one game's current draw so the auto logic applies again. Only inside the betting window.",
-    request: z.object({ token: z.string().min(1), game: gameShape }),
+    request: z.object({
+      token: z.string().min(1),
+      game: gameShape,
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
+    }),
     response: z.object({
       ok: z.literal(true),
       roundId: z.number(),
@@ -3361,27 +4043,49 @@ export const Actions = {
       args,
     ): Promise<{ ok: true; roundId: number; game: GameId; digit: number }> {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(db, args.token);
+      const adminActorId = await requireAdmin(db, args.token);
       const now = Date.now();
       const sync = await syncRounds(db, now);
       const round = roundForGame(sync, args.game);
       if (!round || sync.phase === "closed") {
         throw new Error("Draws are closed.");
       }
-      if (now >= round.endsAt || round.status !== "open") {
-        throw new Error(
-          "The betting window for this draw has closed — the result is already locked.",
-        );
-      }
-      if (round.overrideDigit === null) {
-        throw new Error("No swap is armed on this game for this draw.");
-      }
-      await db
-        .update(schema.rounds)
-        .set({ overrideDigit: null })
-        .where(eq(schema.rounds.id, round.id));
+      const result = await runIdempotent(db, {
+        scope: "clear_override",
+        actorKey: adminActorId,
+        idempotencyKey: args.idempotencyKey,
+        payload: { game: args.game, roundId: round.id },
+        now,
+      }, async (tx) => {
+        const lockedRound = await lockRound(tx, round.id);
+        const lockedAt = Date.now();
+        if (
+          !lockedRound ||
+          lockedRound.game !== args.game ||
+          lockedRound.status !== "open" ||
+          lockedAt >= lockedRound.endsAt
+        ) {
+          throw new Error(
+            "The betting window for this draw has closed — the result is already locked.",
+          );
+        }
+        if (lockedRound.overrideDigit === null) {
+          throw new Error("No swap is armed on this game for this draw.");
+        }
+        const clearedDigit = lockedRound.overrideDigit;
+        await tx
+          .update(schema.rounds)
+          .set({ overrideDigit: null })
+          .where(eq(schema.rounds.id, lockedRound.id));
+        return {
+          ok: true as const,
+          roundId: lockedRound.id,
+          game: args.game,
+          digit: clearedDigit,
+        };
+      });
       ctx.invalidateQueries();
-      return { ok: true, roundId: round.id, game: args.game, digit: round.overrideDigit };
+      return result;
     },
   }),
 
@@ -3392,7 +4096,8 @@ export const Actions = {
       token: z.string().min(1),
       userIds: z
         .array(z.number().int().positive())
-        .min(1, "Select at least one user"),
+        .min(1, "Select at least one user")
+        .max(100, "Select at most 100 users at a time"),
       amountType: z.enum(["deposit", "winning"]).default("deposit"),
       mode: z.enum(["add", "set"]),
       amount: z
@@ -3401,6 +4106,7 @@ export const Actions = {
         .min(0, "Amount cannot be negative")
         .max(ADJUST_MAX, "One adjustment can move at most ₹50,000"),
       note: z.string().trim().max(200).default(""),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       ok: z.literal(true),
@@ -3425,127 +4131,127 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(db, args.token);
+      const adminActorId = await requireAdmin(db, args.token);
       if (args.mode === "add" && args.amount < 1) {
         throw new Error("Enter an amount of at least ₹1 to add.");
       }
       const now = Date.now();
-      const ref = randomRef("adj");
-      const uniqueIds = [...new Set(args.userIds)];
-      const stmts: any[] = [];
-      const adjustments: {
-        userId: number;
-        phone: string;
-        name: string;
-        amountType: "deposit" | "winning";
-        previousAmount: number;
-        newAmount: number;
-        previousDeposit: number;
-        newDeposit: number;
-        previousWinning: number;
-        newWinning: number;
-      }[] = [];
+      const uniqueIds = [...new Set(args.userIds)].sort((a, b) => a - b);
       const amountLabel =
         args.amountType === "deposit" ? "Deposit Amount" : "Winning Amount";
-      for (const userId of uniqueIds) {
-        const rows = await db
-          .select()
-          .from(schema.users)
-          .where(eq(schema.users.id, userId))
-          .limit(1);
-        const user = rows[0];
-        if (!user) continue;
-        const previousDeposit = user.depositBalance;
-        const previousWinning = user.winningBalance;
-        const previousAmount =
-          args.amountType === "deposit" ? previousDeposit : previousWinning;
-        const newAmount =
-          args.mode === "add" ? previousAmount + args.amount : args.amount;
-        if (newAmount < 0) {
-          throw new Error(`${amountLabel} cannot become negative.`);
-        }
-        const newDeposit =
-          args.amountType === "deposit" ? newAmount : previousDeposit;
-        const newWinning =
-          args.amountType === "winning" ? newAmount : previousWinning;
-        const delta = newAmount - previousAmount;
-        const newBalance = newDeposit + newWinning;
-        adjustments.push({
-          userId: user.id,
-          phone: user.phone,
-          name: user.name,
-          amountType: args.amountType,
-          previousAmount,
-          newAmount,
-          previousDeposit,
-          newDeposit,
-          previousWinning,
-          newWinning,
-        });
-        stmts.push(
-          db
-            .update(schema.users)
-            .set({
-              depositBalance: newDeposit,
-              winningBalance: newWinning,
-              balance: newBalance,
-            })
-            .where(eq(schema.users.id, user.id)),
-          db.insert(schema.walletTxns).values({
-            userId: user.id,
-            kind: "admin_adjust",
-            amount: delta,
-            balanceAfter: newBalance,
-            depositAfter: newDeposit,
-            winningAfter: newWinning,
-            ref,
-            note:
-              args.mode === "add"
-                ? `₹${args.amount} was added to your ${amountLabel} (was ₹${previousAmount}, now ₹${newAmount}).${args.note ? ` Note: ${args.note}` : ""}`
-                : `Your ${amountLabel} was set to ₹${newAmount} (was ₹${previousAmount}).${args.note ? ` Note: ${args.note}` : ""}`,
-            createdAt: now,
-          }),
-          db.insert(schema.balanceAdjustments).values({
-            userId: user.id,
+      const reason = args.note || `Admin ${args.mode} ${amountLabel}`;
+      const result = await runIdempotent(
+        db,
+        {
+          scope: "adjust_balance",
+          actorKey: adminActorId,
+          idempotencyKey: args.idempotencyKey,
+          payload: {
+            userIds: uniqueIds,
             amountType: args.amountType,
             mode: args.mode,
             amount: args.amount,
-            previousAmount,
-            newAmount,
-            previousDeposit,
-            newDeposit,
             note: args.note,
-            ref,
-            createdAt: now,
-          }),
-          notifyStmt(
-            db,
-            user.id,
-            "account",
-            args.mode === "add"
-              ? `₹${args.amount} added to your ${amountLabel}`
-              : `Your ${amountLabel} set to ₹${newAmount}`,
-            args.mode === "add"
-              ? `Your ${amountLabel} went from ₹${previousAmount} to ₹${newAmount}.`
-              : `Your ${amountLabel} is now ₹${newAmount} (was ₹${previousAmount}).`,
-            now,
-          ),
-        );
-      }
-      if (adjustments.length === 0) {
-        throw new Error("None of the selected users exist anymore.");
-      }
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+          },
+          now,
+        },
+        async (tx, idempotencyKey) => {
+          const ref = randomRef("adj");
+          const lockedUsers = await lockUsers(tx, uniqueIds);
+          const adjustments: {
+            userId: number;
+            phone: string;
+            name: string;
+            amountType: "deposit" | "winning";
+            previousAmount: number;
+            newAmount: number;
+            previousDeposit: number;
+            newDeposit: number;
+            previousWinning: number;
+            newWinning: number;
+          }[] = [];
+          for (const userId of uniqueIds) {
+            const user = lockedUsers.get(userId);
+            if (!user) continue;
+            const previousDeposit = user.depositBalance;
+            const previousWinning = user.winningBalance;
+            const previousAmount =
+              args.amountType === "deposit" ? previousDeposit : previousWinning;
+            const newAmount =
+              args.mode === "add" ? previousAmount + args.amount : args.amount;
+            const delta = newAmount - previousAmount;
+            const changed = await applyWalletDelta(tx, {
+              user,
+              depositDelta: args.amountType === "deposit" ? delta : 0,
+              winningDelta: args.amountType === "winning" ? delta : 0,
+              kind: "admin_adjust",
+              ref,
+              note:
+                args.mode === "add"
+                  ? `₹${args.amount} was added to your ${amountLabel} (was ₹${previousAmount}, now ₹${newAmount}).${args.note ? ` Note: ${args.note}` : ""}`
+                  : `Your ${amountLabel} was set to ₹${newAmount} (was ₹${previousAmount}).${args.note ? ` Note: ${args.note}` : ""}`,
+              now,
+              idempotencyKey: `${idempotencyKey}:${user.id}`,
+              actorType: "admin",
+              actorId: adminActorId,
+              reason,
+            });
+            adjustments.push({
+              userId: user.id,
+              phone: user.phone,
+              name: user.name,
+              amountType: args.amountType,
+              previousAmount,
+              newAmount,
+              previousDeposit,
+              newDeposit: changed.depositAfter,
+              previousWinning,
+              newWinning: changed.winningAfter,
+            });
+            await tx.insert(schema.balanceAdjustments).values({
+              userId: user.id,
+              amountType: args.amountType,
+              mode: args.mode,
+              amount: args.amount,
+              previousAmount,
+              newAmount,
+              previousDeposit,
+              newDeposit: changed.depositAfter,
+              note: args.note,
+              ref,
+              idempotencyKey: `${idempotencyKey}:${user.id}`,
+              actorId: adminActorId,
+              reason,
+              createdAt: now,
+            });
+            await notifyStmt(
+              tx,
+              user.id,
+              "account",
+              args.mode === "add"
+                ? `₹${args.amount} added to your ${amountLabel}`
+                : `Your ${amountLabel} set to ₹${newAmount}`,
+              args.mode === "add"
+                ? `Your ${amountLabel} went from ₹${previousAmount} to ₹${newAmount}.`
+                : `Your ${amountLabel} is now ₹${newAmount} (was ₹${previousAmount}).`,
+              now,
+            );
+          }
+          if (adjustments.length === 0) {
+            throw new Error("None of the selected users exist anymore.");
+          }
+          return {
+            ok: true as const,
+            updated: adjustments.length,
+            amountType: args.amountType,
+            mode: args.mode,
+            amount: args.amount,
+            adjustments,
+          };
+        },
+      );
       ctx.invalidateQueries();
-      return {
-        ok: true as const,
-        updated: adjustments.length,
-        amountType: args.amountType,
-        mode: args.mode,
-        amount: args.amount,
-        adjustments,
-      };
+      return result;
     },
   }),
 
@@ -3616,6 +4322,7 @@ export const Actions = {
         .int()
         .min(1, "Enter an amount of at least ₹1")
         .max(ADJUST_MAX, "One QR send can move at most ₹50,000"),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       ok: z.literal(true),
@@ -3646,84 +4353,90 @@ export const Actions = {
       if (recipient.id === sender.id) {
         throw new Error("You cannot send money to yourself.");
       }
-      if (sender.depositBalance < args.amount) {
-        throw new Error(
-          `Not enough in your Deposit Amount (₹${sender.depositBalance}) to send ₹${args.amount}. QR sends come from your Deposit Amount only — your Winning Amount cannot be sent.`,
-        );
-      }
-      const ref = randomRef("qr");
-      const senderDeposit = sender.depositBalance - args.amount;
-      const senderBalance = senderDeposit + sender.winningBalance;
-      const recipientDeposit = recipient.depositBalance + args.amount;
-      const recipientBalance = recipientDeposit + recipient.winningBalance;
-      const stmts: any[] = [
-        db
-          .update(schema.users)
-          .set({ depositBalance: senderDeposit, balance: senderBalance })
-          .where(eq(schema.users.id, sender.id)),
-        db
-          .update(schema.users)
-          .set({ depositBalance: recipientDeposit, balance: recipientBalance })
-          .where(eq(schema.users.id, recipient.id)),
-        db.insert(schema.walletTxns).values({
-          userId: sender.id,
-          kind: "qr_send",
-          amount: -args.amount,
-          balanceAfter: senderBalance,
-          depositAfter: senderDeposit,
-          winningAfter: sender.winningBalance,
-          ref,
-          note: `QR send of ₹${args.amount} to ${recipient.name || recipient.phone}`,
-          createdAt: now,
-        }),
-        db.insert(schema.walletTxns).values({
-          userId: recipient.id,
-          kind: "qr_receive",
-          amount: args.amount,
-          balanceAfter: recipientBalance,
-          depositAfter: recipientDeposit,
-          winningAfter: recipient.winningBalance,
-          ref,
-          note: `QR receive of ₹${args.amount} from ${sender.name || sender.phone}`,
-          createdAt: now,
-        }),
-        db.insert(schema.qrTransfers).values({
-          senderUserId: sender.id,
-          recipientUserId: recipient.id,
-          amount: args.amount,
-          payString: args.payString.trim(),
-          ref,
-          createdAt: now,
-        }),
-        notifyStmt(
-          db,
-          recipient.id,
-          "topup",
-          `Money received: ₹${args.amount}`,
-          `${sender.name || sender.phone} sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${recipientDeposit}.`,
+      const result = await runIdempotent(
+        db,
+        {
+          scope: "qr_send",
+          actorKey: `user:${sender.id}`,
+          idempotencyKey: args.idempotencyKey,
+          payload: { recipientId: recipient.id, amount: args.amount },
           now,
-        ),
-        notifyStmt(
-          db,
-          sender.id,
-          "account",
-          `QR send: ₹${args.amount}`,
-          `You sent ₹${args.amount} by QR to ${recipient.name || recipient.phone}. Your Deposit Amount is now ₹${senderDeposit}.`,
-          now,
-        ),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+        },
+        async (tx, idempotencyKey) => {
+          const locked = await lockUsers(tx, [sender.id, recipient.id]);
+          const lockedSender = locked.get(sender.id);
+          const lockedRecipient = locked.get(recipient.id);
+          if (!lockedSender || !lockedRecipient) {
+            throw new Error("No player account matches that QR code. Check the code and try again.");
+          }
+          if (lockedSender.depositBalance < args.amount) {
+            throw new Error(
+              `Not enough in your Deposit Amount (₹${lockedSender.depositBalance}) to send ₹${args.amount}. QR sends come from your Deposit Amount only — your Winning Amount cannot be sent.`,
+            );
+          }
+          const ref = randomRef("qr");
+          const sent = await applyWalletDelta(tx, {
+            user: lockedSender,
+            depositDelta: -args.amount,
+            kind: "qr_send",
+            ref,
+            note: `QR send of ₹${args.amount} to ${lockedRecipient.name || lockedRecipient.phone}`,
+            now,
+            idempotencyKey: `${idempotencyKey}:sender`,
+            actorType: "player",
+            actorId: `user:${lockedSender.id}`,
+            reason: "QR transfer",
+          });
+          const received = await applyWalletDelta(tx, {
+            user: lockedRecipient,
+            depositDelta: args.amount,
+            kind: "qr_receive",
+            ref,
+            note: `QR receive of ₹${args.amount} from ${lockedSender.name || lockedSender.phone}`,
+            now,
+            idempotencyKey: `${idempotencyKey}:recipient`,
+            actorType: "player",
+            actorId: `user:${lockedSender.id}`,
+            reason: "QR transfer",
+          });
+          await tx.insert(schema.qrTransfers).values({
+            senderUserId: lockedSender.id,
+            recipientUserId: lockedRecipient.id,
+            amount: args.amount,
+            payString: args.payString.trim(),
+            ref,
+            idempotencyKey,
+            createdAt: now,
+          });
+          await notifyStmt(
+            tx,
+            lockedRecipient.id,
+            "topup",
+            `Money received: ₹${args.amount}`,
+            `${lockedSender.name || lockedSender.phone} sent you ₹${args.amount} by QR. Your Deposit Amount is now ₹${received.depositAfter}.`,
+            now,
+          );
+          await notifyStmt(
+            tx,
+            lockedSender.id,
+            "account",
+            `QR send: ₹${args.amount}`,
+            `You sent ₹${args.amount} by QR to ${lockedRecipient.name || lockedRecipient.phone}. Your Deposit Amount is now ₹${sent.depositAfter}.`,
+            now,
+          );
+          return {
+            ok: true as const,
+            ref,
+            amount: args.amount,
+            recipientName: lockedRecipient.name,
+            recipientPhone: lockedRecipient.phone,
+            senderDepositBalance: sent.depositAfter,
+            recipientDepositBalance: received.depositAfter,
+          };
+        },
+      );
       ctx.invalidateQueries();
-      return {
-        ok: true as const,
-        ref,
-        amount: args.amount,
-        recipientName: recipient.name,
-        recipientPhone: recipient.phone,
-        senderDepositBalance: senderDeposit,
-        recipientDepositBalance: recipientDeposit,
-      };
+      return result;
     },
   }),
 
@@ -3738,6 +4451,7 @@ export const Actions = {
         .int()
         .min(1, "Enter an amount of at least ₹1")
         .max(ADJUST_MAX, "One QR send can move at most ₹50,000"),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
     }),
     response: z.object({
       ok: z.literal(true),
@@ -3749,7 +4463,7 @@ export const Actions = {
     }),
     async handler(ctx, args) {
       const db = ctx.db<typeof schema>();
-      await requireAdmin(db, args.token);
+      const adminActorId = await requireAdmin(db, args.token);
       const now = Date.now();
       const identifier = parsePayString(args.payString);
       if (!identifier) {
@@ -3763,66 +4477,387 @@ export const Actions = {
           "No player account matches that QR code. Check the code and try again.",
         );
       }
-      const ref = randomRef("qr");
-      const newDeposit = recipient.depositBalance + args.amount;
-      const newBalance = newDeposit + recipient.winningBalance;
-      const stmts: any[] = [
-        db
-          .update(schema.users)
-          .set({ depositBalance: newDeposit, balance: newBalance })
-          .where(eq(schema.users.id, recipient.id)),
-        db.insert(schema.walletTxns).values({
-          userId: recipient.id,
-          kind: "admin_adjust",
-          amount: args.amount,
-          balanceAfter: newBalance,
-          depositAfter: newDeposit,
-          winningAfter: recipient.winningBalance,
-          ref,
-          note: `QR send of ₹${args.amount} to your Deposit Amount (was ₹${recipient.depositBalance}, now ₹${newDeposit}).`,
-          createdAt: now,
-        }),
-        db.insert(schema.balanceAdjustments).values({
-          userId: recipient.id,
-          amountType: "deposit",
-          mode: "add",
-          amount: args.amount,
-          previousAmount: recipient.depositBalance,
-          newAmount: newDeposit,
-          previousDeposit: recipient.depositBalance,
-          newDeposit,
-          note: "QR test send from admin",
-          ref,
-          createdAt: now,
-        }),
-        db.insert(schema.qrTransfers).values({
-          senderUserId: null,
-          recipientUserId: recipient.id,
-          amount: args.amount,
-          payString: args.payString.trim(),
-          ref,
-          createdAt: now,
-        }),
-        notifyStmt(
-          db,
-          recipient.id,
-          "topup",
-          `Money received: ₹${args.amount}`,
-          `You received ₹${args.amount} by QR. Your Deposit Amount is now ₹${newDeposit}.`,
+      const result = await runIdempotent(
+        db,
+        {
+          scope: "admin_qr_send",
+          actorKey: adminActorId,
+          idempotencyKey: args.idempotencyKey,
+          payload: { recipientId: recipient.id, amount: args.amount },
           now,
-        ),
-      ];
-      const [first, ...rest] = stmts;
-      if (first) await db.batch([first, ...rest]);
+        },
+        async (tx, idempotencyKey) => {
+          const lockedRecipient = await lockUser(tx, recipient.id);
+          if (!lockedRecipient) {
+            throw new Error("No player account matches that QR code. Check the code and try again.");
+          }
+          const ref = randomRef("qr");
+          const previousDeposit = lockedRecipient.depositBalance;
+          const credited = await applyWalletDelta(tx, {
+            user: lockedRecipient,
+            depositDelta: args.amount,
+            kind: "admin_adjust",
+            ref,
+            note: `QR send of ₹${args.amount} to your Deposit Amount (was ₹${previousDeposit}, now ₹${previousDeposit + args.amount}).`,
+            now,
+            idempotencyKey,
+            actorType: "admin",
+            actorId: adminActorId,
+            reason: "QR test send from admin",
+          });
+          await tx.insert(schema.balanceAdjustments).values({
+            userId: lockedRecipient.id,
+            amountType: "deposit",
+            mode: "add",
+            amount: args.amount,
+            previousAmount: previousDeposit,
+            newAmount: credited.depositAfter,
+            previousDeposit,
+            newDeposit: credited.depositAfter,
+            note: "QR test send from admin",
+            ref,
+            idempotencyKey,
+            actorId: adminActorId,
+            reason: "QR test send from admin",
+            createdAt: now,
+          });
+          await tx.insert(schema.qrTransfers).values({
+            senderUserId: null,
+            recipientUserId: lockedRecipient.id,
+            amount: args.amount,
+            payString: args.payString.trim(),
+            ref,
+            idempotencyKey,
+            createdAt: now,
+          });
+          await notifyStmt(
+            tx,
+            lockedRecipient.id,
+            "topup",
+            `Money received: ₹${args.amount}`,
+            `You received ₹${args.amount} by QR. Your Deposit Amount is now ₹${credited.depositAfter}.`,
+            now,
+          );
+          return {
+            ok: true as const,
+            ref,
+            amount: args.amount,
+            recipientName: lockedRecipient.name,
+            recipientPhone: lockedRecipient.phone,
+            recipientDepositBalance: credited.depositAfter,
+          };
+        },
+      );
       ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  // --- Withdrawal receipt collection + admin treasury ---
+  getWithdrawalReceiptPdf: defineAction({
+    description:
+      "Returns a fresh PDF receipt for the player's own pending withdrawal. Downloading rotates the QR token, so older copies and screenshots stop working. Virtual game currency only.",
+    request: z.object({ token: z.string().min(1), withdrawalId: z.number().int().positive() }),
+    response: z.object({
+      receiptId: z.string(), status: z.string(), statusLabel: z.string(),
+      amount: z.number(), createdAt: z.number(), pdfBase64: z.string(), qrPayload: z.string(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const user = await userForToken(db, args.token);
+      if (!user) throw new Error("Log in first.");
+      const now = Date.now();
+      const result = await withWalletTransaction(db, async (tx) => {
+        const claim = await lockClaim(tx, args.withdrawalId);
+        if (!claim || claim.userId !== user.id) throw new Error("Receipt not found.");
+        if (!claim.receiptId) throw new Error("This withdrawal has no receipt.");
+        if (claim.status !== "processing" && claim.status !== "approved") {
+          throw new Error(`Receipt is ${receiptStatusLabel(claim.status)} and cannot be downloaded again.`);
+        }
+        const qrToken = randomBytes(32).toString("base64url");
+        await tx.update(schema.withdrawals)
+          .set({ qrTokenHash: receiptTokenHash(qrToken), receiptExpiresAt: now + RECEIPT_TTL_MS, receiptRevokedAt: null })
+          .where(eq(schema.withdrawals.id, claim.id));
+        return {
+          receiptId: claim.receiptId,
+          status: claim.status,
+          statusLabel: receiptStatusLabel(claim.status),
+          amount: claim.amount,
+          createdAt: claim.createdAt,
+          pdfBase64: buildReceiptPdf({
+            receiptId: claim.receiptId,
+            playerName: user.name,
+            playerMaskedId: maskedPlayerId(user),
+            amount: claim.amount,
+            createdAt: claim.createdAt,
+            statusLabel: receiptStatusLabel(claim.status),
+            qrPayload: `endingworld:receipt:${claim.receiptId}:${qrToken}`,
+          }).toString("base64"),
+          qrPayload: `endingworld:receipt:${claim.receiptId}:${qrToken}`,
+        };
+      });
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  adminScanReceipt: defineAction({
+    description:
+      "Admin-only preview of a scanned withdrawal receipt QR. Verifies the token hash and linked debit; credits nothing. Collection requires explicit confirmation via adminCollectReceipt.",
+    request: z.object({ token: z.string().min(1), qrPayload: z.string().trim().min(1).max(300) }),
+    response: z.object({
+      receiptId: z.string(), playerName: z.string(), amount: z.number(),
+      createdAt: z.number(), status: z.string(), statusLabel: z.string(),
+      collectable: z.boolean(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const parsed = parseReceiptQr(args.qrPayload);
+      if (!parsed) throw new Error("This QR code is not a withdrawal receipt.");
+      const rows = await db.select().from(schema.withdrawals)
+        .where(eq(schema.withdrawals.receiptId, parsed.receiptId)).limit(1);
+      const claim = rows[0];
+      if (!claim || !claim.qrTokenHash || !constantTimeEqual(receiptTokenHash(parsed.token), claim.qrTokenHash)) {
+        throw new Error("Receipt QR is invalid or has been replaced.");
+      }
+      const player = await db.select().from(schema.users)
+        .where(eq(schema.users.id, claim.userId)).limit(1);
+      const now = Date.now();
+      const collectable =
+        (claim.status === "processing" || claim.status === "approved") &&
+        !claim.receiptRevokedAt &&
+        (claim.receiptExpiresAt ?? 0) > now;
       return {
-        ok: true as const,
-        ref,
-        amount: args.amount,
-        recipientName: recipient.name,
-        recipientPhone: recipient.phone,
-        recipientDepositBalance: newDeposit,
+        receiptId: claim.receiptId!,
+        playerName: player[0]?.name ?? "",
+        amount: claim.amount,
+        createdAt: claim.createdAt,
+        status: claim.status,
+        statusLabel: receiptStatusLabel(claim.status),
+        collectable,
       };
     },
   }),
+
+  adminCollectReceipt: defineAction({
+    description:
+      "Admin confirms collection of a withdrawal receipt: credits the internal admin treasury exactly once, marks the claim collected (paid), and records actor/event atomically. Idempotent; repeats return the original result.",
+    request: z.object({
+      token: z.string().min(1),
+      qrPayload: z.string().trim().min(1).max(300),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(), receiptId: z.string(), amount: z.number(),
+      status: z.string(), treasuryBalance: z.number(), treasuryTxnId: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const actor = await requireAdmin(db, args.token);
+      const parsed = parseReceiptQr(args.qrPayload);
+      if (!parsed) throw new Error("This QR code is not a withdrawal receipt.");
+      const now = Date.now();
+      const result = await runIdempotent(db, {
+        scope: "receipt_collection",
+        actorKey: actor,
+        idempotencyKey: args.idempotencyKey,
+        payload: { receiptId: parsed.receiptId },
+        now,
+      }, async (tx, idempotencyKey) => {
+        const rows = await tx.select().from(schema.withdrawals)
+          .where(eq(schema.withdrawals.receiptId, parsed.receiptId)).limit(1).for("update");
+        const claim = rows[0];
+        if (!claim || !claim.qrTokenHash || !constantTimeEqual(receiptTokenHash(parsed.token), claim.qrTokenHash)) {
+          throw new Error("Receipt QR is invalid or has been replaced.");
+        }
+        if (claim.status === "paid" && claim.treasuryTxnId) {
+          const treasury = await lockTreasury(tx);
+          return { ok: true, receiptId: claim.receiptId!, amount: claim.amount,
+            status: claim.status, treasuryBalance: treasury.balance,
+            treasuryTxnId: claim.treasuryTxnId };
+        }
+        if (claim.status !== "processing" && claim.status !== "approved") {
+          throw new Error(`Receipt is ${receiptStatusLabel(claim.status)} and cannot be collected.`);
+        }
+        if (claim.receiptRevokedAt) throw new Error("Receipt has been revoked.");
+        if ((claim.receiptExpiresAt ?? 0) <= now) throw new Error("Receipt QR has expired. Ask the player to download a fresh receipt.");
+        if (!(await verifyClaimLedger(tx, claim))) {
+          throw new Error("Linked player debit could not be verified; collection refused.");
+        }
+        const treasury = await lockTreasury(tx);
+        const ref = randomRef("treasury");
+        const inserted = await tx.insert(schema.treasuryTxns).values({
+          kind: "collection",
+          amount: claim.amount,
+          balanceBefore: treasury.balance,
+          balanceAfter: treasury.balance + claim.amount,
+          withdrawalId: claim.id,
+          receiptId: claim.receiptId!,
+          userId: claim.userId,
+          actorId: actor,
+          reason: "Withdrawal receipt collection",
+          ref,
+          idempotencyKey,
+          createdAt: now,
+        }).returning();
+        const txn = inserted[0]!;
+        await tx.update(schema.adminTreasury).set({
+          balance: treasury.balance + claim.amount,
+          totalCollected: treasury.totalCollected + claim.amount,
+          updatedAt: now,
+        }).where(eq(schema.adminTreasury.id, 1));
+        await tx.update(schema.withdrawals).set({
+          status: "paid", paidAt: now, collectedAt: now, collectedBy: actor,
+          treasuryTxnId: txn.id,
+        }).where(eq(schema.withdrawals.id, claim.id));
+        await recordClaimEvent(tx, claim, "collect", claim.status, "paid",
+          "admin", actor, `Collected into admin treasury (${ref})`,
+          `${idempotencyKey}:collect`, now);
+        await notifyStmt(tx, claim.userId, "withdraw_paid",
+          `Receipt collected: ${claim.amount} virtual currency`,
+          `Your withdrawal receipt ${claim.receiptId} was collected by the game administrator.`,
+          now);
+        return { ok: true, receiptId: claim.receiptId!, amount: claim.amount,
+          status: "paid", treasuryBalance: treasury.balance + claim.amount,
+          treasuryTxnId: txn.id };
+      });
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  getAdminTreasury: defineAction({
+    description:
+      "Admin treasury summary and recent collection/redistribution history. Virtual game currency only.",
+    request: z.object({ token: z.string().min(1) }),
+    response: z.object({
+      balance: z.number(), totalCollected: z.number(), totalRedistributed: z.number(),
+      txns: z.array(z.object({
+        id: z.number(), kind: z.string(), amount: z.number(),
+        balanceAfter: z.number(), receiptId: z.string(), userId: z.number().nullable(),
+        actorId: z.string(), ref: z.string(), createdAt: z.number(),
+      })),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      await requireAdmin(db, args.token);
+      const treasury = (await db.select().from(schema.adminTreasury)
+        .where(eq(schema.adminTreasury.id, 1)).limit(1))[0];
+      const txns = await db.select().from(schema.treasuryTxns)
+        .orderBy(desc(schema.treasuryTxns.id)).limit(100);
+      return {
+        balance: treasury?.balance ?? 0,
+        totalCollected: treasury?.totalCollected ?? 0,
+        totalRedistributed: treasury?.totalRedistributed ?? 0,
+        txns: txns.map((t) => ({
+          id: t.id, kind: t.kind, amount: t.amount, balanceAfter: t.balanceAfter,
+          receiptId: t.receiptId, userId: t.userId, actorId: t.actorId,
+          ref: t.ref, createdAt: t.createdAt,
+        })),
+      };
+    },
+  }),
+
+  adminRedistributeTreasury: defineAction({
+    description:
+      "Admin redistributes available treasury virtual currency to a player's Deposit Amount through the central wallet service, atomically with the treasury debit. Idempotent; treasury can never go negative.",
+    request: z.object({
+      token: z.string().min(1),
+      userId: z.number().int().positive(),
+      amount: z.number().int().min(1).max(100000),
+      reason: z.string().trim().max(200).optional(),
+      idempotencyKey: z.string().trim().min(8).max(128).optional(),
+    }),
+    response: z.object({
+      ok: z.boolean(), amount: z.number(), treasuryBalance: z.number(),
+      treasuryTxnId: z.number(), playerDepositBalance: z.number(),
+    }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const actor = await requireAdmin(db, args.token);
+      const now = Date.now();
+      const result = await runIdempotent(db, {
+        scope: "treasury_redistribution",
+        actorKey: actor,
+        idempotencyKey: args.idempotencyKey,
+        payload: { userId: args.userId, amount: args.amount },
+        now,
+      }, async (tx, idempotencyKey) => {
+        const treasury = await lockTreasury(tx);
+        if (treasury.balance < args.amount) {
+          throw new Error(`Treasury balance is ${treasury.balance}; cannot redistribute ${args.amount}.`);
+        }
+        const player = await lockUser(tx, args.userId);
+        if (!player) throw new Error("Player not found.");
+        const ref = randomRef("treasury");
+        const credited = await applyWalletDelta(tx, {
+          user: player, depositDelta: args.amount, kind: "admin_adjust",
+          ref, note: "Admin treasury redistribution (virtual currency)",
+          now, idempotencyKey: `${idempotencyKey}:player`,
+          actorType: "admin", actorId: actor,
+          reason: args.reason ?? "Treasury redistribution",
+        });
+        const inserted = await tx.insert(schema.treasuryTxns).values({
+          kind: "redistribution",
+          amount: args.amount,
+          balanceBefore: treasury.balance,
+          balanceAfter: treasury.balance - args.amount,
+          userId: args.userId,
+          walletTxnId: credited.ledgerId,
+          actorId: actor,
+          reason: args.reason ?? "Treasury redistribution",
+          ref, idempotencyKey, createdAt: now,
+        }).returning();
+        await tx.update(schema.adminTreasury).set({
+          balance: treasury.balance - args.amount,
+          totalRedistributed: treasury.totalRedistributed + args.amount,
+          updatedAt: now,
+        }).where(eq(schema.adminTreasury.id, 1));
+        await notifyStmt(tx, args.userId, "topup",
+          `Virtual currency received: ${args.amount}`,
+          `The game administrator redistributed ${args.amount} virtual game currency to your Deposit Amount.`,
+          now);
+        return { ok: true, amount: args.amount,
+          treasuryBalance: treasury.balance - args.amount,
+          treasuryTxnId: inserted[0]!.id,
+          playerDepositBalance: credited.depositAfter };
+      });
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
+  adminRevokeReceipt: defineAction({
+    description:
+      "Admin revokes a pending withdrawal receipt QR token. The claim and player debit are unchanged; the player can download a fresh receipt to regenerate, or the claim can be rejected/cancelled for the existing exactly-once refund.",
+    request: z.object({
+      token: z.string().min(1),
+      withdrawalId: z.number().int().positive(),
+      reason: z.string().trim().max(200).optional(),
+    }),
+    response: z.object({ ok: z.boolean(), receiptId: z.string(), status: z.string() }),
+    async handler(ctx, args) {
+      const db = ctx.db<typeof schema>();
+      const actor = await requireAdmin(db, args.token);
+      const now = Date.now();
+      const result = await withWalletTransaction(db, async (tx) => {
+        const claim = await lockClaim(tx, args.withdrawalId);
+        if (!claim || !claim.receiptId) throw new Error("Receipt not found.");
+        if (claim.status !== "processing" && claim.status !== "approved") {
+          throw new Error(`Receipt is ${receiptStatusLabel(claim.status)} and cannot be revoked.`);
+        }
+        await tx.update(schema.withdrawals)
+          .set({ receiptRevokedAt: now })
+          .where(eq(schema.withdrawals.id, claim.id));
+        await recordClaimEvent(tx, claim, "revoke_receipt", claim.status, claim.status,
+          "admin", actor, args.reason ?? "Receipt QR revoked",
+          `revoke:${claim.id}:${now}`, now);
+        return { ok: true, receiptId: claim.receiptId, status: claim.status };
+      });
+      ctx.invalidateQueries();
+      return result;
+    },
+  }),
+
 } satisfies ActionsModule;

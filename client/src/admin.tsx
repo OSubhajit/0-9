@@ -5,22 +5,36 @@
 // console-password check. It has no public route, no stored admin token,
 // and no demo data. Every value and control below calls the same shared
 // backend/database as the player site.
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { adminPollMs } from "./polling";
 import { EndingWorldBanner } from "./endingworld";
-import { QrPanel } from "./qr";
+import { QrPanel, QrScanner } from "./qr";
+import {
+  ClaimOperationGuard,
+  claimActionLabel,
+  claimActionRequiresReason,
+  claimConfirmationText,
+  permittedClaimActions,
+  reconcileClaimStatus,
+  validateClaimAction,
+  type ClaimAction,
+} from "./claim-actions";
 
 type AdminState = ApiResponse<typeof api, "getAdminState">;
 type UserDetail = ApiResponse<typeof api, "getUserDetail">;
 type Game = AdminState["games"][number];
 type GameId = Game["game"];
 type UserRow = AdminState["users"][number];
+type ClaimRow = AdminState["withdrawals"][number];
 type AmountType = "deposit" | "winning";
 type Audience = "all" | "logged_in" | "winning";
 type Page =
   | "dashboard"
   | "payouts"
+  | "claims"
+  | "treasury"
   | "draw-swap"
   | "users"
   | "wallet-qr"
@@ -33,6 +47,8 @@ type Page =
 const PAGES: { id: Page; label: string }[] = [
   { id: "dashboard", label: "Dashboard" },
   { id: "payouts", label: "Payouts" },
+  { id: "claims", label: "Claims" },
+  { id: "treasury", label: "Treasury" },
   { id: "draw-swap", label: "Draw & Swap" },
   { id: "users", label: "Users" },
   { id: "wallet-qr", label: "Wallet & QR" },
@@ -155,13 +171,23 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
   const { token, onExit } = props;
   const [page, setPage] = useState<Page>("dashboard");
   const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+  const [userSearch, setUserSearch] = useState("");
+  const [userPage, setUserPage] = useState(1);
   const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
   const state = useQuery({
-    queryKey: ["admin-state", token],
-    queryFn: () => api.getAdminState({ token }),
+    queryKey: ["admin-state", token, userSearch, userPage],
+    queryFn: ({ signal }) => api.getAdminState(
+      { token, userSearch, userPage, userPageSize: 100 }, { signal, retries: 2 },
+    ),
+    placeholderData: (previous) => previous,
     enabled: token.length > 0,
-    refetchInterval: 3000,
+    refetchInterval: (query) => adminPollMs({
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
   const serverNow = useServerClock(state.data);
@@ -253,6 +279,10 @@ export function AdminApp(props: { token: string; onExit: () => void }) {
             data={state.data}
             serverNow={serverNow}
             selectedUserId={selectedUserId}
+            userSearch={userSearch}
+            onUserSearch={(value) => { setUserSearch(value); setUserPage(1); }}
+            userPage={userPage}
+            onUserPage={setUserPage}
             onSelectUser={setSelectedUserId}
             onOpenProfile={openProfile}
             onNotice={setNotice}
@@ -269,6 +299,10 @@ function AdminPage(props: {
   data: AdminState;
   serverNow: number;
   selectedUserId: number | null;
+  userSearch: string;
+  onUserSearch: (value: string) => void;
+  userPage: number;
+  onUserPage: (page: number) => void;
   onSelectUser: (userId: number | null) => void;
   onOpenProfile: (userId: number) => void;
   onNotice: (notice: { text: string; error?: boolean } | null) => void;
@@ -278,6 +312,10 @@ function AdminPage(props: {
       return <DashboardPage data={props.data} serverNow={props.serverNow} />;
     case "payouts":
       return <PayoutsPage data={props.data} />;
+    case "claims":
+      return <ClaimsPage token={props.token} data={props.data} onNotice={props.onNotice} />;
+    case "treasury":
+      return <TreasuryPage token={props.token} onNotice={props.onNotice} />;
     case "draw-swap":
       return <DrawSwapPage token={props.token} data={props.data} onNotice={props.onNotice} />;
     case "users":
@@ -285,6 +323,10 @@ function AdminPage(props: {
         <UsersPage
           token={props.token}
           data={props.data}
+          search={props.userSearch}
+          onSearch={props.onUserSearch}
+          page={props.userPage}
+          onPage={props.onUserPage}
           onOpenProfile={props.onOpenProfile}
           onNotice={props.onNotice}
         />
@@ -419,6 +461,377 @@ function PayoutsPage(props: { data: AdminState }) {
   );
 }
 
+
+function TreasuryPage(props: {
+  token: string;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [payload, setPayload] = useState("");
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.adminScanReceipt>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [redistUser, setRedistUser] = useState("");
+  const [redistAmount, setRedistAmount] = useState("");
+  const treasury = useQuery({
+    queryKey: ["admin-treasury", props.token],
+    queryFn: () => api.getAdminTreasury({ token: props.token }, { retries: 2 }),
+    refetchInterval: (query) => adminPollMs({ failureCount: query.state.fetchFailureCount, visible: document.visibilityState === "visible" }),
+  });
+  async function scan(code: string) {
+    setPayload(code); setBusy(true); setPreview(null);
+    try {
+      setPreview(await api.adminScanReceipt({ token: props.token, qrPayload: code }));
+    } catch (e) {
+      props.onNotice({ text: e instanceof Error ? e.message : "Receipt scan failed.", error: true });
+    } finally { setBusy(false); }
+  }
+  async function collect() {
+    if (!preview?.collectable) return;
+    setBusy(true);
+    try {
+      const r = await api.adminCollectReceipt(
+        { token: props.token, qrPayload: payload }, { idempotent: true });
+      props.onNotice({ text: `Collected ${r.amount} virtual currency. Treasury balance ${r.treasuryBalance}.` });
+      setPreview(null); setPayload("");
+      await queryClient.invalidateQueries({ queryKey: ["admin-treasury"] });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } catch (e) {
+      props.onNotice({ text: e instanceof Error ? e.message : "Collection failed.", error: true });
+    } finally { setBusy(false); }
+  }
+  async function redistribute() {
+    const userId = Number(redistUser); const amount = Number(redistAmount);
+    if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(amount) || amount < 1) {
+      props.onNotice({ text: "Enter a player ID and whole-number amount.", error: true }); return;
+    }
+    setBusy(true);
+    try {
+      const r = await api.adminRedistributeTreasury(
+        { token: props.token, userId, amount }, { idempotent: true });
+      props.onNotice({ text: `Redistributed ${r.amount} virtual currency. Treasury balance ${r.treasuryBalance}.` });
+      setRedistAmount("");
+      await queryClient.invalidateQueries({ queryKey: ["admin-treasury"] });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } catch (e) {
+      props.onNotice({ text: e instanceof Error ? e.message : "Redistribution failed.", error: true });
+    } finally { setBusy(false); }
+  }
+  const t = treasury.data;
+  return (
+    <section className="admin-page" aria-label="Admin treasury page">
+      <h1>Admin Treasury</h1>
+      <p>Virtual game currency collected from player withdrawal receipts. Not cash or bank money.</p>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Balance</h2>
+        <div className="kv"><span>Available</span><b>{t?.balance ?? "…"}</b></div>
+        <div className="kv"><span>Total collected</span><b>{t?.totalCollected ?? "…"}</b></div>
+        <div className="kv"><span>Total redistributed</span><b>{t?.totalRedistributed ?? "…"}</b></div>
+      </section>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Collect withdrawal receipt</h2>
+        <QrScanner onCode={(code) => void scan(code)} />
+        <input aria-label="Receipt QR payload" placeholder="Or paste receipt QR text"
+          value={payload} onChange={(e) => setPayload(e.target.value)} />
+        <button disabled={busy || !payload} onClick={() => void scan(payload)}>Check receipt</button>
+        {preview && (
+          <div>
+            <div className="kv"><span>Receipt ID</span><b>{preview.receiptId}</b></div>
+            <div className="kv"><span>Player</span><b>{preview.playerName}</b></div>
+            <div className="kv"><span>Amount</span><b>{preview.amount} virtual currency</b></div>
+            <div className="kv"><span>Requested</span><b>{new Date(preview.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</b></div>
+            <div className="kv"><span>Status</span><b>{preview.statusLabel}</b></div>
+            <button disabled={busy || !preview.collectable} onClick={() => void collect()}>
+              Confirm collection into treasury
+            </button>
+          </div>
+        )}
+      </section>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Redistribute to player</h2>
+        <input aria-label="Player ID" placeholder="Player ID" value={redistUser}
+          onChange={(e) => setRedistUser(e.target.value)} />
+        <input aria-label="Amount" placeholder="Amount" value={redistAmount}
+          onChange={(e) => setRedistAmount(e.target.value)} />
+        <button disabled={busy} onClick={() => void redistribute()}>Redistribute</button>
+      </section>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>History</h2>
+        {(t?.txns ?? []).map((x) => (
+          <div className="kv" key={x.id}>
+            <span>{x.kind} · {x.receiptId || x.ref} · {x.actorId}</span>
+            <b>{x.amount} → {x.balanceAfter}</b>
+          </div>
+        ))}
+      </section>
+    </section>
+  );
+}
+
+function ClaimsPage(props: {
+  token: string;
+  data: AdminState;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const guard = useRef(new ClaimOperationGuard());
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<{ claim: ClaimRow; action: ClaimAction } | null>(null);
+  const [reason, setReason] = useState("");
+  const [localError, setLocalError] = useState("");
+  const [optimistic, setOptimistic] = useState<Record<number, string>>({});
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [retry, setRetry] = useState<{ claim: ClaimRow; action: ClaimAction; reason: string } | null>(null);
+
+  const claims = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return props.data.withdrawals.filter((claim) => {
+      const status = reconcileClaimStatus(claim.status, optimistic[claim.id]);
+      if (statusFilter !== "all" && status !== statusFilter) return false;
+      if (!q) return true;
+      return [claim.id, claim.ref, claim.name, claim.phone, claim.upiId, status]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [props.data.withdrawals, search, statusFilter, optimistic]);
+
+  const counts = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const claim of props.data.withdrawals) {
+      const status = reconcileClaimStatus(claim.status, optimistic[claim.id]);
+      result[status] = (result[status] ?? 0) + 1;
+    }
+    return result;
+  }, [props.data.withdrawals, optimistic]);
+
+  async function submit(claim: ClaimRow, action: ClaimAction, actionReason: string) {
+    const validation = validateClaimAction(action, actionReason);
+    if (validation) {
+      setLocalError(validation);
+      return;
+    }
+    const { operation, duplicate } = guard.current.begin(
+      claim.id,
+      action,
+      actionReason,
+    );
+    if (duplicate) return;
+    setPendingId(claim.id);
+    setLocalError("");
+    try {
+      const result = await api.adminClaimAction({
+        token: props.token,
+        withdrawalId: operation.withdrawalId,
+        action: operation.action,
+        reason: operation.reason,
+        idempotencyKey: operation.idempotencyKey,
+      });
+      guard.current.succeed();
+      setRetry(null);
+      setSelected(null);
+      setReason("");
+      setOptimistic((current) => ({ ...current, [claim.id]: result.status }));
+      props.onNotice({
+        text: `Claim #${result.withdrawalId} is now ${result.status}.`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } catch (error) {
+      guard.current.fail();
+      const message = error instanceof Error ? error.message : "Claim action could not be completed.";
+      setLocalError(`${message} You can retry safely; the same idempotency key will be reused.`);
+      setRetry({ claim, action, reason: actionReason });
+      props.onNotice({ text: message, error: true });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } finally {
+      setPendingId(null);
+    }
+  }
+
+  return (
+    <section className="admin-page" aria-label="Claims management page">
+      <h1>Claims</h1>
+      <p className="lead">
+        Manage Winning Amount claims through the backend lifecycle. Wallet debits,
+        refunds, ledger verification, locking, and idempotency are enforced by the
+        backend; this page never changes a wallet directly.
+      </p>
+      <div className="grid four">
+        <div className="card"><div className="label">Processing</div><div className="stat">{counts.processing ?? 0}</div></div>
+        <div className="card"><div className="label">Approved</div><div className="stat">{counts.approved ?? 0}</div></div>
+        <div className="card"><div className="label">Paid</div><div className="stat">{counts.paid ?? 0}</div></div>
+        <div className="card"><div className="label">Pending amount</div><div className="stat">{money(props.data.totals.pendingWithdrawalAmount)}</div></div>
+      </div>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="Claim filters">
+        <div className="grid two">
+          <div>
+            <label htmlFor="claim-search">Search player, claim ID, ref, or UPI</label>
+            <input id="claim-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search claims" />
+          </div>
+          <div>
+            <label htmlFor="claim-status-filter">Status</label>
+            <select id="claim-status-filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="all">All statuses</option>
+              <option value="processing">Processing</option>
+              <option value="approved">Approved</option>
+              <option value="paid">Paid</option>
+              <option value="rejected">Rejected</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="failed">Failed</option>
+            </select>
+          </div>
+        </div>
+        <div className="actions">
+          <button type="button" className="btn secondary" onClick={() => void queryClient.invalidateQueries({ queryKey: ["admin-state"] })}>
+            Refresh claims
+          </button>
+        </div>
+      </section>
+
+      {localError && (
+        <div className="notice error" role="alert" style={{ margin: "14px 0" }}>
+          <span>{localError}</span>
+          {retry && (
+            <button
+              type="button"
+              disabled={pendingId !== null}
+              onClick={() => void submit(retry.claim, retry.action, retry.reason)}
+            >
+              Retry safely
+            </button>
+          )}
+        </div>
+      )}
+
+      {selected && (
+        <section className="card claim-confirm" style={{ marginTop: 14 }} aria-label="Confirm claim action">
+          <h2>Confirm {claimActionLabel(selected.action).toLowerCase()}</h2>
+          <p>{claimConfirmationText(selected.action, selected.claim)}</p>
+          <div className="kv"><span>Player</span><b>{selected.claim.name || selected.claim.phone || `#${selected.claim.userId}`}</b></div>
+          <div className="kv"><span>UPI</span><b>{selected.claim.upiId}</b></div>
+          <div className="kv"><span>Current status</span><b>{reconcileClaimStatus(selected.claim.status, optimistic[selected.claim.id])}</b></div>
+          <label htmlFor="claim-action-reason">
+            Reason{claimActionRequiresReason(selected.action) ? " (required)" : " (optional)"}
+          </label>
+          <textarea
+            id="claim-action-reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={200}
+            rows={3}
+            placeholder={claimActionRequiresReason(selected.action) ? "Why is this claim being rejected/cancelled?" : "Optional admin note"}
+          />
+          <div className="actions">
+            <button
+              type="button"
+              className={`btn${selected.action === "reject" || selected.action === "cancel" ? " danger" : ""}`}
+              disabled={pendingId !== null}
+              onClick={() => void submit(selected.claim, selected.action, reason)}
+            >
+              {pendingId === selected.claim.id ? "Working…" : `Confirm ${claimActionLabel(selected.action).toLowerCase()}`}
+            </button>
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={pendingId !== null}
+              onClick={() => { setSelected(null); setReason(""); setLocalError(""); }}
+            >
+              Back
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="Claims list">
+        <h2>Claim requests</h2>
+        {claims.length === 0 ? (
+          <div className="empty">No claims match this view.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Claim</th><th>Player</th><th>Amount / UPI</th><th>Status</th>
+                  <th>Created</th><th>Ledger</th><th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {claims.map((claim) => {
+                  const status = reconcileClaimStatus(claim.status, optimistic[claim.id]);
+                  const actions = permittedClaimActions(status);
+                  return (
+                    <tr key={claim.id}>
+                      <td>
+                        <b>#{claim.id}</b>
+                        <div className="muted small">{claim.ref}</div>
+                        {claim.events.length > 0 && (
+                          <details className="claim-history">
+                            <summary>History ({claim.events.length})</summary>
+                            {claim.events.map((event) => (
+                              <div key={event.id} className="small">
+                                <b>{event.action}</b> {event.fromStatus || "new"} → {event.toStatus}
+                                <div className="muted">
+                                  {event.actorType}{event.actorId ? ` · ${event.actorId}` : ""} · {fmtDateTime(event.createdAt)}
+                                  {event.reason ? ` · ${event.reason}` : ""}
+                                </div>
+                              </div>
+                            ))}
+                          </details>
+                        )}
+                      </td>
+                      <td>
+                        <b>{claim.name || "Player"}</b>
+                        <div className="muted small">{claim.phone || `#${claim.userId}`}</div>
+                      </td>
+                      <td>
+                        <b>{money(claim.amount)}</b>
+                        <div className="muted small">{claim.upiId}</div>
+                      </td>
+                      <td><span className={`status claim-${status}`}>{status}</span></td>
+                      <td>
+                        {fmtDateTime(claim.createdAt)}
+                        {claim.paidAt && <div className="muted small">Paid {fmtDateTime(claim.paidAt)}</div>}
+                      </td>
+                      <td className="small">
+                        Debit {claim.walletTxnId ? `#${claim.walletTxnId}` : "not linked"}
+                        {claim.refundWalletTxnId && <div>Refund #{claim.refundWalletTxnId}</div>}
+                      </td>
+                      <td>
+                        {actions.length === 0 ? (
+                          <span className="muted small">No actions</span>
+                        ) : (
+                          <div className="claim-actions">
+                            {actions.map((action) => (
+                              <button
+                                key={action}
+                                type="button"
+                                className={`btn btn-sm${action === "reject" || action === "cancel" ? " danger" : action === "pay" ? " gold" : " secondary"}`}
+                                disabled={pendingId !== null}
+                                onClick={() => {
+                                  setSelected({ claim, action });
+                                  setReason("");
+                                  setLocalError("");
+                                }}
+                              >
+                                {claimActionLabel(action)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
 function DrawSwapPage(props: {
   token: string;
   data: AdminState;
@@ -432,7 +845,7 @@ function DrawSwapPage(props: {
 
   const invalidate = () => queryClient.invalidateQueries({ queryKey: ["admin-state"] });
   const arm = useMutation({
-    mutationFn: () => api.setOverride({ token: props.token, game, digit }),
+    mutationFn: () => api.setOverride({ token: props.token, game, digit }, { idempotent: true }),
     onSuccess: (res) => {
       props.onNotice({ text: `Swap armed: ${GAME_NAMES[res.game]} → digit ${res.digit}. Players will see only the plain result.` });
       void invalidate();
@@ -440,7 +853,7 @@ function DrawSwapPage(props: {
     onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Swap could not be armed.", error: true }),
   });
   const clear = useMutation({
-    mutationFn: () => api.clearOverride({ token: props.token, game }),
+    mutationFn: () => api.clearOverride({ token: props.token, game }, { idempotent: true }),
     onSuccess: (res) => {
       props.onNotice({ text: `Swap cleared for ${GAME_NAMES[res.game]}. Auto result will apply.` });
       void invalidate();
@@ -556,21 +969,20 @@ function DrawSwapPage(props: {
 function UsersPage(props: {
   token: string;
   data: AdminState;
+  search: string;
+  onSearch: (value: string) => void;
+  page: number;
+  onPage: (page: number) => void;
   onOpenProfile: (userId: number) => void;
   onNotice: (notice: { text: string; error?: boolean } | null) => void;
 }) {
   const queryClient = useQueryClient();
-  const [search, setSearch] = useState("");
+  const search = props.search;
   const [checked, setChecked] = useState<Set<number>>(new Set());
   const [claimLimit, setClaimLimit] = useState("5");
 
-  const shown = useMemo(() => {
-    const q = search.trim().toLowerCase();
-    if (!q) return props.data.users;
-    return props.data.users.filter((u) =>
-      [u.name, u.phone, u.upiId].some((value) => value.toLowerCase().includes(q)),
-    );
-  }, [props.data.users, search]);
+  const shown = props.data.users;
+  const pageCount = Math.max(1, Math.ceil(props.data.usersTotal / props.data.userPageSize));
 
   const toggle = (userId: number) => {
     setChecked((previous) => {
@@ -589,7 +1001,7 @@ function UsersPage(props: {
       }
       const userIds = [...checked];
       if (userIds.length === 0) throw new Error("Select at least one player first.");
-      return api.setClaimLimit({ token: props.token, userIds, limit });
+      return api.setClaimLimit({ token: props.token, userIds, limit }, { idempotent: true });
     },
     onSuccess: (res) => {
       props.onNotice({ text: `Claim limit set to ${res.limit} per 12 hours for ${res.updated} player${res.updated === 1 ? "" : "s"}.` });
@@ -604,7 +1016,7 @@ function UsersPage(props: {
       <p className="lead">Search players, select one or many for a claim-limit change, or tap a player to open Profile.</p>
       <section className="card" aria-label="User search and claim limits">
         <label htmlFor="user-search">Search by name, mobile, or UPI ID</label>
-        <input id="user-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search players" />
+        <input id="user-search" value={search} onChange={(e) => props.onSearch(e.target.value)} placeholder="Search all players" />
         <div className="grid two">
           <div>
             <label htmlFor="bulk-claim-limit">Claim limit per 12 hours</label>
@@ -626,7 +1038,7 @@ function UsersPage(props: {
       </section>
 
       <section className="card" style={{ marginTop: 14 }} aria-label="Player list">
-        <h2>Players ({shown.length} shown)</h2>
+        <h2>Players ({shown.length} shown of {props.data.usersTotal})</h2>
         {shown.length === 0 ? (
           <div className="empty">No players match this search.</div>
         ) : (
@@ -660,6 +1072,11 @@ function UsersPage(props: {
             </table>
           </div>
         )}
+        <div className="actions" style={{ marginTop: 12 }}>
+          <button type="button" className="btn secondary" disabled={props.page <= 1} onClick={() => props.onPage(props.page - 1)}>Previous page</button>
+          <span>Page {props.page} of {pageCount}</span>
+          <button type="button" className="btn secondary" disabled={props.page >= pageCount} onClick={() => props.onPage(props.page + 1)}>Next page</button>
+        </div>
       </section>
     </section>
   );
@@ -691,7 +1108,7 @@ function AmountEditForm(props: {
         mode,
         amount: value,
         note: note.trim(),
-      });
+      }, { idempotent: true });
     },
     onSuccess: (res) => {
       const row = res.adjustments[0];
@@ -746,9 +1163,14 @@ function ProfilePage(props: {
   const [claimLimit, setClaimLimit] = useState("5");
   const detail = useQuery({
     queryKey: ["admin-user-detail", props.token, selectedId],
-    queryFn: () => api.getUserDetail({ token: props.token, userId: selectedId ?? 0 }),
+    queryFn: () => api.getUserDetail({ token: props.token, userId: selectedId ?? 0 }, { retries: 2 }),
     enabled: selectedId !== null,
-    refetchInterval: 5000,
+    refetchInterval: (query) => adminPollMs({
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 
@@ -763,7 +1185,7 @@ function ProfilePage(props: {
       if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
         throw new Error("Claim limit must be a whole number from 1 to 100.");
       }
-      return api.setClaimLimit({ token: props.token, userIds: [selectedId], limit });
+      return api.setClaimLimit({ token: props.token, userIds: [selectedId], limit }, { idempotent: true });
     },
     onSuccess: (res) => {
       props.onNotice({ text: `Claim limit set to ${res.limit} per 12 hours.` });
@@ -880,7 +1302,7 @@ function WalletQrPage(props: { token: string; data: AdminState }) {
   const queryClient = useQueryClient();
   const code = useQuery({
     queryKey: ["admin-pay-code", props.token],
-    queryFn: () => api.getAdminPayCode({ token: props.token }),
+    queryFn: () => api.getAdminPayCode({ token: props.token }, { retries: 2 }),
     refetchInterval: 30000,
     retry: false,
   });
@@ -913,7 +1335,7 @@ function WalletQrPage(props: { token: string; data: AdminState }) {
             identifier={code.data?.identifier ?? ""}
             sendFromNote=", credited to the player's Deposit Amount"
             sendFn={async (args) => {
-              const res = await api.adminQrSend({ token: props.token, ...args });
+              const res = await api.adminQrSend({ token: props.token, ...args }, { idempotent: true });
               return {
                 recipientName: res.recipientName,
                 recipientPhone: res.recipientPhone,
@@ -973,7 +1395,7 @@ function BroadcastPage(props: {
         title: title.trim(),
         message: message.trim(),
         audience,
-      });
+      }, { idempotent: true, timeoutMs: 60_000 });
     },
     onSuccess: (res) => {
       props.onNotice({

@@ -36,6 +36,55 @@
       "when": 1797063600000,
       "tag": "0004_admin_amount_broadcast",
       "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1797148800000,
+      "tag": "0005_wallet_concurrency_ledger",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1797235200000,
+      "tag": "0006_claim_atomicity",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1797240000000,
+      "tag": "0007_auth_security",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1765560000000,
+      "tag": "0008_performance_indexes",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1765563600000,
+      "tag": "0009_api_reliability",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1765567200000,
+      "tag": "0010_database_integrity",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1765560000000,
+      "tag": "0011_withdrawal_receipt_treasury",
+      "breakpoints": true
     }
   ]
 }

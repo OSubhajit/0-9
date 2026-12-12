@@ -836,3 +836,12 @@ button.rc-picker-title{cursor:pointer}
 .admin-panel .empty{border:1.5px dashed #cbd5e1;border-radius:10px;padding:18px;text-align:center;color:#64748b;background:#fff}
 @media(max-width:900px){.admin-panel .grid.two,.admin-panel .grid.three,.admin-panel .grid.four{grid-template-columns:minmax(0,1fr)}.admin-panel .digits{grid-template-columns:repeat(5,minmax(0,1fr))}.admin-panel .admin-nav{grid-template-columns:repeat(2,minmax(0,1fr))}}
 @media(max-width:480px){.admin-panel .admin-page{padding:13px}.admin-panel .card{padding:13px}.admin-panel .admin-nav{padding:9px}.admin-panel .admin-nav button{font-size:13px;padding:9px 4px}}
+.admin-panel .claim-actions{display:flex;gap:6px;flex-wrap:wrap;min-width:150px}
+.admin-panel .claim-confirm{border-color:#f59e0b;background:#fffbeb}
+.admin-panel .claim-history{margin-top:8px;min-width:220px}
+.admin-panel .claim-history summary{cursor:pointer;font-weight:900;color:#16337a}
+.admin-panel .claim-history>div{padding:7px 0;border-bottom:1px dashed #e2e8f0}
+.admin-panel .status.claim-processing{background:#fef9c3;color:#854d0e}
+.admin-panel .status.claim-approved{background:#dbeafe;color:#1e40af}
+.admin-panel .status.claim-paid{background:#dcfce7;color:#166534}
+.admin-panel .status.claim-rejected,.admin-panel .status.claim-cancelled,.admin-panel .status.claim-failed{background:#fee2e2;color:#991b1b}
