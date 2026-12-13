@@ -61,28 +61,28 @@
     {
       "idx": 8,
       "version": "7",
-      "when": 1765560000000,
+      "when": 1797247200000,
       "tag": "0008_performance_indexes",
       "breakpoints": true
     },
     {
       "idx": 9,
       "version": "7",
-      "when": 1765563600000,
+      "when": 1797250800000,
       "tag": "0009_api_reliability",
       "breakpoints": true
     },
     {
       "idx": 10,
       "version": "7",
-      "when": 1765567200000,
+      "when": 1797254400000,
       "tag": "0010_database_integrity",
       "breakpoints": true
     },
     {
       "idx": 11,
       "version": "7",
-      "when": 1765560000000,
+      "when": 1797258000000,
       "tag": "0011_withdrawal_receipt_treasury",
       "breakpoints": true
     }
