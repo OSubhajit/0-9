@@ -2,6 +2,7 @@ import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
 import { applyBalances, applyDepositBalance } from "./balances";
+import { nextDrawDaySuffix } from "./next-draw-label";
 import { QrPanel } from "./qr";
 import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingworld";
 
@@ -435,7 +436,7 @@ export function PlayerApp(props: {
   const nextDrawLabel = drawParts
     ? fmt12(drawParts.h, drawParts.mi)
     : nextParts
-      ? `${fmt12(nextParts.h, nextParts.mi)} (Tomorrow)`
+      ? `${fmt12(nextParts.h, nextParts.mi)}${nextDrawDaySuffix(data!.nextDrawAt!, serverNow)}`
       : "—";
   const countdownTarget =
     phase === "betting" || phase === "locked"
