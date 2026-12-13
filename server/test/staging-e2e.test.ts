@@ -104,11 +104,11 @@ async function main() {
   if (state.phase === "betting") {
     const buyKey = crypto.randomUUID();
     const buy = await act("placeBuy", {
-      token: a.token, game: "sangam", entries: [{ digit: 7, qty: 1 }],
+      token: a.token, game: "sangam", items: [{ digit: 7, slots: 1 }],
       idempotencyKey: buyKey,
     });
     const buyDup = await act("placeBuy", {
-      token: a.token, game: "sangam", entries: [{ digit: 7, qty: 1 }],
+      token: a.token, game: "sangam", items: [{ digit: 7, slots: 1 }],
       idempotencyKey: buyKey,
     });
     check("BUY + duplicate same result", JSON.stringify(buy) === JSON.stringify(buyDup));
