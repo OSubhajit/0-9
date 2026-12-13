@@ -4,6 +4,7 @@ import { api, type ApiResponse } from "./api";
 import { statePollMs, walletPollMs } from "./polling";
 import { nextDrawDaySuffix } from "./next-draw-label";
 import { applyBalances, applyDepositBalance } from "./balances";
+import { nextDrawDaySuffix } from "./next-draw-label";
 import { QrPanel } from "./qr";
 import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingworld";
 
