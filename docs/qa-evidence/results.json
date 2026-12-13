@@ -1,0 +1,142 @@
+[
+  {
+    "id": "QA-01",
+    "steps": "Release migration on isolated PG",
+    "expected": "exit 0",
+    "actual": "exit 0",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-02",
+    "steps": "Backend+frontend localhost startup",
+    "expected": "health ok",
+    "actual": "{\"overdueOpenRounds\":0,\"stuckProcessingClaims\":0,\"walletSplitMismatches\":0}",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-03",
+    "steps": "Disposable player/admin accounts, Winning seeded",
+    "expected": "1000",
+    "actual": "seeded via admin adjustment",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-04",
+    "steps": "Player browser session, wallet visible",
+    "expected": "Winning shown",
+    "actual": "balance visible",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-05",
+    "steps": "Withdrawal debit",
+    "expected": "Winning 700",
+    "actual": "700",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-06",
+    "steps": "PDF content",
+    "expected": "receipt id/amount/status/IST/virtual label",
+    "actual": "all present",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-07",
+    "steps": "Browser PDF download from history",
+    "expected": "download event",
+    "actual": "downloaded",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-08",
+    "steps": "First QR invalid after re-download",
+    "expected": "scan rejected",
+    "actual": "adminScanReceipt 400: Receipt QR is invalid or has been replaced.",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-09",
+    "steps": "Newest QR valid, preview correct",
+    "expected": "QA Player 300 collectable",
+    "actual": "QA Player 300 true",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-10",
+    "steps": "Unauthorized receipt access",
+    "expected": "other player rejected",
+    "actual": "getWithdrawalReceiptPdf 400: Receipt not found.",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-11",
+    "steps": "Preview credits nothing",
+    "expected": "treasury 0",
+    "actual": "0",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-12",
+    "steps": "Collect once, duplicate no credit",
+    "expected": "treasury 300",
+    "actual": "300",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-13",
+    "steps": "Revoked QR rejected",
+    "expected": "error",
+    "actual": "adminCollectReceipt 400: Receipt has been revoked.",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-14",
+    "steps": "Forged QR rejected",
+    "expected": "error",
+    "actual": "adminScanReceipt 400: This QR code is not a withdrawal receipt.",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-15",
+    "steps": "Redistribution credit",
+    "expected": "Deposit 120, treasury 180",
+    "actual": "120/180",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-16",
+    "steps": "Insufficient treasury rejected",
+    "expected": "error",
+    "actual": "adminRedistributeTreasury 400: Treasury balance is 180; cannot redistribute 9999.",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-17-android",
+    "steps": "android emulation layout",
+    "expected": "no horizontal overflow",
+    "actual": "ok",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-17-iphone",
+    "steps": "iphone emulation layout",
+    "expected": "no horizontal overflow",
+    "actual": "ok",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-18",
+    "steps": "Network interruption, no partial change",
+    "expected": "balance unchanged",
+    "actual": "180->180",
+    "status": "Pass"
+  },
+  {
+    "id": "QA-19",
+    "steps": "All app requests localhost",
+    "expected": "no production requests",
+    "actual": "localhost + fonts only",
+    "status": "Pass"
+  }
+]

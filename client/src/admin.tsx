@@ -1,2243 +1,1598 @@
-import { useEffect, useState } from "react";
+// Ending World admin panel.
+//
+// This component is lazy-loaded by App.tsx only after the hidden entry
+// succeeds: admin-number OTP, Player/Admin choice, then the server-side
+// console-password check. It has no public route, no stored admin token,
+// and no demo data. Every value and control below calls the same shared
+// backend/database as the player site.
+import { useEffect, useMemo, useRef, useState } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
-import { QrPanel } from "./qr";
+import { adminPollMs } from "./polling";
 import { EndingWorldBanner } from "./endingworld";
+import { QrPanel, QrScanner } from "./qr";
+import {
+  ClaimOperationGuard,
+  claimActionLabel,
+  claimActionRequiresReason,
+  claimConfirmationText,
+  permittedClaimActions,
+  reconcileClaimStatus,
+  validateClaimAction,
+  type ClaimAction,
+} from "./claim-actions";
 
 type AdminState = ApiResponse<typeof api, "getAdminState">;
-const GAME_NAMES: Record<string, string> = {
+type UserDetail = ApiResponse<typeof api, "getUserDetail">;
+type Game = AdminState["games"][number];
+type GameId = Game["game"];
+type UserRow = AdminState["users"][number];
+type ClaimRow = AdminState["withdrawals"][number];
+type AmountType = "deposit" | "winning";
+type Audience = "all" | "logged_in" | "winning";
+type Page =
+  | "dashboard"
+  | "payouts"
+  | "claims"
+  | "treasury"
+  | "draw-swap"
+  | "users"
+  | "wallet-qr"
+  | "broadcast"
+  | "stats"
+  | "result-chart"
+  | "profile"
+  | "about";
+
+const PAGES: { id: Page; label: string }[] = [
+  { id: "dashboard", label: "Dashboard" },
+  { id: "payouts", label: "Payouts" },
+  { id: "claims", label: "Claims" },
+  { id: "treasury", label: "Treasury" },
+  { id: "draw-swap", label: "Draw & Swap" },
+  { id: "users", label: "Users" },
+  { id: "wallet-qr", label: "Wallet & QR" },
+  { id: "broadcast", label: "Broadcast" },
+  { id: "stats", label: "Stats" },
+  { id: "result-chart", label: "Result Chart" },
+  { id: "profile", label: "Profile" },
+  { id: "about", label: "About" },
+];
+
+const GAME_NAMES: Record<GameId, string> = {
   sangam: "7 SANGAM",
   chetak: "7 CHETAK",
   super: "7 SUPER",
 };
-type HistoryRow = AdminState["history"][number];
 
-// Backward compatibility with the older single-round backend: that
-// server's getAdminState has no `games` array (and no drawId / drawAt /
-// nextDrawAt / balanceAdjustments) — it returns one `round` on the
-// 20-second cycle. The deployed console must never crash on that
-// shape: `data.games[0]` throws
-// "TypeError: Cannot read properties of undefined (reading '0')" the
-// moment getAdminState resolves, and with no error boundary React
-// unmounts the whole app, leaving a totally blank page right after the
-// admin password. So adapt the old payload into the three-game shape
-// (the single round shows as 7 SANGAM; audit history defaults to an
-// empty list) instead of assuming the new fields exist. A payload that
-// already has `games` passes through untouched.
-function normalizeAdminState(raw: unknown): AdminState | undefined {
-  if (!raw || typeof raw !== "object") return undefined;
-  const r = raw as Record<string, unknown>;
-  if (Array.isArray(r.games)) return raw as AdminState;
-  const round = (r.round ?? null) as Record<string, unknown> | null;
-  const game = {
-    game: "sangam",
-    name: "7 SANGAM",
-    sub: "GOLDEN STAR",
-    round: round
-      ? { ...round, drawAt: (round.endsAt as number | undefined) ?? 0 }
-      : null,
-  };
-  const withGame = (rows: unknown) =>
-    Array.isArray(rows)
-      ? rows.map((x) => ({ ...(x as object), game: "sangam" }))
-      : [];
-  return {
-    ...(r as unknown as AdminState),
-    games: [game],
-    drawsOpen: true,
-    drawId: round ? `ROUND ${String(round.id ?? "—")}` : null,
-    drawAt: (round?.endsAt as number | undefined) ?? null,
-    nextDrawAt:
-      (round?.resultEndsAt as number | undefined) ?? Date.now() + 23_000,
-    phase: (r.phase as AdminState["phase"]) ?? "betting",
-    history: withGame(r.history) as AdminState["history"],
-    overrideLog: withGame(r.overrideLog) as AdminState["overrideLog"],
-    lastResults: withGame(r.lastResults) as AdminState["lastResults"],
-    balanceAdjustments: [],
-  } as AdminState;
+function money(value: number): string {
+  return `₹${value.toLocaleString("en-IN")}`;
 }
 
-function fmtTime(ms: number): string {
+function fmtTime(ms: number | null | undefined): string {
+  if (!ms) return "—";
   return new Date(ms).toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
     hour: "2-digit",
     minute: "2-digit",
     second: "2-digit",
   });
 }
 
-function fmtDateTime(ms: number): string {
+function fmtDateTime(ms: number | null | undefined): string {
+  if (!ms) return "—";
   return new Date(ms).toLocaleString("en-IN", {
+    timeZone: "Asia/Kolkata",
     day: "2-digit",
     month: "short",
+    year: "numeric",
     hour: "2-digit",
     minute: "2-digit",
   });
 }
 
-// The Admin console. It renders ONLY with an admin session token handed
-// down by the app shell, which the shell itself receives solely from the
-// player login flow: the admin number's OTP verified on the server, then
-// the admin password checked on the server against the one-time grant.
-// There is no admin login form here, no stored token, and no address
-// that opens this view — logging out (or an expired session) returns to
-// the Player side, and re-entry means repeating both login steps.
+function fmtDrawTime(ms: number | null | undefined): string {
+  if (!ms) return "—";
+  return new Date(ms).toLocaleTimeString("en-IN", {
+    timeZone: "Asia/Kolkata",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
+}
+
+function amountLabel(type: AmountType): string {
+  return type === "deposit" ? "Deposit Amount" : "Winning Amount";
+}
+
+function audienceLabel(audience: Audience): string {
+  if (audience === "logged_in") return "Logged-in players";
+  if (audience === "winning") return "Players with Winning Amount";
+  return "All players";
+}
+
+function phaseLabel(data: AdminState): string {
+  if (data.phase === "betting") return "Betting open";
+  if (data.phase === "locked") return "Betting locked";
+  if (data.phase === "result") return "Result showing";
+  return "Draws closed";
+}
+
+function useServerClock(data: AdminState | undefined) {
+  const [now, setNow] = useState(() => Date.now());
+  const [offset, setOffset] = useState(0);
+  useEffect(() => {
+    if (data) setOffset(data.serverNow - Date.now());
+  }, [data?.serverNow]);
+  useEffect(() => {
+    const timer = window.setInterval(() => setNow(Date.now()), 500);
+    return () => window.clearInterval(timer);
+  }, []);
+  return now + offset;
+}
+
+function countdown(data: AdminState, serverNow: number): string {
+  const round = data.games[0]?.round;
+  const target =
+    data.phase === "betting" || data.phase === "locked"
+      ? data.drawAt
+      : data.phase === "result"
+        ? round?.resultEndsAt
+        : data.nextDrawAt;
+  if (!target) return "—";
+  const remaining = Math.max(0, target - serverNow);
+  const totalSeconds = Math.ceil(remaining / 1000);
+  const hours = Math.floor(totalSeconds / 3600);
+  const minutes = Math.floor((totalSeconds % 3600) / 60);
+  const seconds = totalSeconds % 60;
+  return hours > 0
+    ? `${hours}:${String(minutes).padStart(2, "0")}:${String(seconds).padStart(2, "0")}`
+    : `${minutes}:${String(seconds).padStart(2, "0")}`;
+}
+
+function lastResultFor(data: AdminState, game: GameId): number | null {
+  return data.lastResults.find((r) => r.game === game)?.winningDigit ?? null;
+}
+
+function payoutForDigit(game: Game, digit: number | null): number {
+  if (!game.round || digit === null) return 0;
+  return (game.round.stakes[digit] ?? 0) * 2;
+}
+
+function payoutRange(game: Game): { lowest: number; highest: number } {
+  if (!game.round) return { lowest: 0, highest: 0 };
+  const payouts = game.round.counts
+    .map((count, digit) => (count > 0 ? payoutForDigit(game, digit) : null))
+    .filter((value): value is number => value !== null);
+  if (payouts.length === 0) return { lowest: 0, highest: 0 };
+  return { lowest: Math.min(...payouts), highest: Math.max(...payouts) };
+}
+
 export function AdminApp(props: { token: string; onExit: () => void }) {
   const { token, onExit } = props;
+  const [page, setPage] = useState<Page>("dashboard");
+  const [selectedUserId, setSelectedUserId] = useState<number | null>(null);
+  const [userSearch, setUserSearch] = useState("");
+  const [userPage, setUserPage] = useState(1);
+  const [notice, setNotice] = useState<{ text: string; error?: boolean } | null>(null);
 
   const state = useQuery({
-    queryKey: ["admin-state", token],
-    queryFn: () => api.getAdminState({ token }),
+    queryKey: ["admin-state", token, userSearch, userPage],
+    queryFn: ({ signal }) => api.getAdminState(
+      { token, userSearch, userPage, userPageSize: 100 }, { signal, retries: 2 },
+    ),
+    placeholderData: (previous) => previous,
     enabled: token.length > 0,
-    refetchInterval: 1000,
+    refetchInterval: (query) => adminPollMs({
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
+  const serverNow = useServerClock(state.data);
 
-  // A session the server no longer accepts (expired) leaves the console
-  // entirely instead of spinning forever.
   useEffect(() => {
     if (state.isError) onExit();
   }, [state.isError, onExit]);
 
+  const openProfile = (userId: number) => {
+    setSelectedUserId(userId);
+    setPage("profile");
+  };
+
   return (
-    <div>
-      <div
-        style={{
-          maxWidth: 1180,
-          margin: "0 auto 10px",
-          display: "flex",
-          alignItems: "center",
-          justifyContent: "space-between",
-          gap: 12,
-        }}
-      >
-        <p
-          style={{
-            fontSize: 12,
-            fontWeight: 800,
-            letterSpacing: 2,
-            color: "#422006",
-            textTransform: "uppercase",
-            margin: 0,
-          }}
-        >
-          Test mode · Admin console
-        </p>
+    <div className="admin-panel">
+      <div className="admin-top">
+        <p>Ending World · Admin Panel</p>
         <button
           type="button"
+          className="btn-login gold"
           onClick={() => {
-            api.adminLogout({ token }).catch(() => undefined);
+            void api.adminLogout({ token }).catch(() => undefined);
             onExit();
           }}
-          className="btn-login"
         >
           Log out
         </button>
       </div>
 
-      {state.isPending ? (
-        <main className="board" aria-label="Admin panel">
-          <EndingWorldBanner
-            nextDraw=""
-            todayDate=""
-            nowTime=""
-            timeToDraw=""
-            drawsOpen={false}
-            compact
+      <main className="admin-board" aria-label="Ending World admin panel">
+        <EndingWorldBanner
+          nextDraw={state.data ? fmtDrawTime(state.data.drawAt ?? state.data.nextDrawAt) : "—"}
+          todayDate={new Date(serverNow).toLocaleDateString("en-IN", {
+            timeZone: "Asia/Kolkata",
+            day: "2-digit",
+            month: "short",
+            year: "numeric",
+          })}
+          nowTime={fmtTime(serverNow)}
+          timeToDraw={state.data ? countdown(state.data, serverNow) : "—"}
+          drawsOpen={state.data?.drawsOpen ?? false}
+          compact={page !== "dashboard"}
+        />
+        <div className="admin-head">
+          <span>ADMIN PANEL</span>
+          <span className="sub">
+            {state.data
+              ? `${phaseLabel(state.data)} · ${state.data.drawId ?? `Next draw ${fmtDateTime(state.data.nextDrawAt)}`}`
+              : "Connecting to the shared game backend…"}
+          </span>
+        </div>
+
+        <nav className="admin-nav" aria-label="Admin pages">
+          {PAGES.map((item) => (
+            <button
+              key={item.id}
+              type="button"
+              aria-pressed={page === item.id}
+              onClick={() => setPage(item.id)}
+            >
+              {item.label}
+            </button>
+          ))}
+        </nav>
+
+        {notice && (
+          <div className={`notice${notice.error ? " error" : ""}`} role={notice.error ? "alert" : "status"}>
+            <span>{notice.text}</span>
+            <button type="button" aria-label="Dismiss message" onClick={() => setNotice(null)}>
+              ×
+            </button>
+          </div>
+        )}
+
+        {state.isPending ? (
+          <section className="admin-page" aria-label="Loading admin panel">
+            <h1>Dashboard</h1>
+            <p className="lead">Connecting to the shared game backend…</p>
+          </section>
+        ) : state.isError || !state.data ? (
+          <section className="admin-page" aria-label="Admin panel unavailable">
+            <h1>Dashboard</h1>
+            <p className="lead">The admin session could not be loaded. Sign in again to continue.</p>
+          </section>
+        ) : (
+          <AdminPage
+            page={page}
+            token={token}
+            data={state.data}
+            serverNow={serverNow}
+            selectedUserId={selectedUserId}
+            userSearch={userSearch}
+            onUserSearch={(value) => { setUserSearch(value); setUserPage(1); }}
+            userPage={userPage}
+            onUserPage={setUserPage}
+            onSelectUser={setSelectedUserId}
+            onOpenProfile={openProfile}
+            onNotice={setNotice}
           />
-          <p style={{ padding: "48px 16px", textAlign: "center", color: "#fff" }}>
-            Connecting to the game engine…
-          </p>
-        </main>
-      ) : state.isError || !state.data ? (
-        <main className="board" aria-label="Admin panel">
-          <EndingWorldBanner
-            nextDraw=""
-            todayDate=""
-            nowTime=""
-            timeToDraw=""
-            drawsOpen={false}
-            compact
-          />
-          <p style={{ padding: "48px 16px", textAlign: "center", color: "#fda4af" }}>
-            Could not load the console. Check your connection and reload.
-          </p>
-        </main>
-      ) : (
-        <Console token={token} data={normalizeAdminState(state.data)!} />
-      )}
+        )}
+      </main>
     </div>
   );
 }
 
-function useCountdown(data: AdminState) {
-  const [now, setNow] = useState(() => Date.now());
-  // Correct the local clock against the server clock in every payload, so
-  // the countdown matches the server's round window even when the device
-  // clock is skewed.
-  const [offset, setOffset] = useState(0);
-  useEffect(() => {
-    setOffset(data.serverNow - Date.now());
-  }, [data.serverNow]);
-  useEffect(() => {
-    const t = setInterval(() => setNow(Date.now()), 200);
-    return () => clearInterval(t);
-  }, []);
-  // `games` is normalised before Console renders, but guard anyway so
-  // a payload missing it can never throw here.
-  const round = data.games?.[0]?.round ?? null;
-  const phaseEnd =
-    data.phase === "betting"
-      ? (round?.endsAt ?? 0)
-      : data.phase === "locked"
-        ? (data.drawAt ?? 0)
-        : data.phase === "result"
-          ? (round?.resultEndsAt ?? 0)
-          : (data.nextDrawAt ?? 0);
-  const phaseStart =
-    data.phase === "betting"
-      ? (round?.startsAt ?? phaseEnd)
-      : data.phase === "locked"
-        ? (round?.endsAt ?? phaseEnd)
-        : data.phase === "result"
-          ? (data.drawAt ?? phaseEnd)
-          : phaseEnd;
-  const remainingMs = Math.max(0, phaseEnd - (now + offset));
-  const totalMs = Math.max(1, phaseEnd - phaseStart);
-  const seconds = Math.ceil(remainingMs / 1000);
-  return {
-    seconds,
-    mmss: `${Math.floor(remainingMs / 60000)}:${String(Math.floor((remainingMs % 60000) / 1000)).padStart(2, "0")}`,
-    fraction: Math.min(1, Math.max(0, remainingMs / totalMs)),
-  };
-}
-
-function Console(props: { token: string; data: AdminState }) {
-  const { data } = props;
-  const { seconds, mmss } = useCountdown(data);
-  const [chartOpen, setChartOpen] = useState(false);
-  const totalEntries = (data.games ?? []).reduce(
-    (a, g) => a + (g.round?.totalEntries ?? 0),
-    0,
-  );
-  const totalPool = (data.games ?? []).reduce(
-    (a, g) => a + (g.round?.totalPool ?? 0),
-    0,
-  );
-
-  return (
-    <>
-      {/* Preview admin board: live cards fed by the same shared
-          rounds the players bet on. No Publish/Hold buttons: the server
-          has no publish or hold action — results settle automatically at
-          the draw time, and swaps are armed per game below. */}
-      <main className="board" aria-label="Admin panel">
-        <EndingWorldBanner
-          nextDraw={data.drawId ?? "—"}
-          todayDate=""
-          nowTime=""
-          timeToDraw={mmss}
-          drawsOpen={data.phase !== "closed"}
-          compact
-        />
-        <div className="board-head">
-          <span>🛠 ADMIN PANEL</span>
-          <span style={{ display: "flex", gap: 8, alignItems: "center", flexWrap: "wrap" }}>
-            <span className="sub">Same shared draw as the Player view • Test mode</span>
-            <span className="badge dark">ADMIN VIEW</span>
-          </span>
-        </div>
-        <div className="admin-body">
-          <div className="admin-card">
-            <h3>CURRENT DRAW — SHARED WITH PLAYER</h3>
-            <div className="kv"><span>Draw</span><b>{data.drawId ?? "—"}</b></div>
-            <div className="kv"><span>Countdown (same as player)</span><b>{data.phase === "closed" ? "—" : mmss}</b></div>
-            <div className="kv"><span>Status</span><b>{data.phase === "betting" ? "Betting Open" : data.phase === "locked" ? "Betting Closed (2-min lock)" : data.phase === "result" ? "Result showing" : "Closed — Night"}</b></div>
-            <div className="kv"><span>Window</span><b>9:00 AM – 9:00 PM • Every 30 mins</b></div>
-            <div className="kv"><span>Total draws today</span><b>25 draws</b></div>
-          </div>
-          <div className="admin-card">
-            <h3>LIVE TOTALS — FROM PLAYER SIDE</h3>
-            <div className="kv"><span>Total Qty (all games)</span><b>{totalEntries}</b></div>
-            <div className="kv"><span>Total Amount</span><b>₹{totalPool}</b></div>
-            <div className="kv"><span>7 SANGAM / CHETAK / SUPER</span><b>{(data.games ?? []).map((g) => g.round?.totalEntries ?? 0).join(" / ")}</b></div>
-            <div className="kv"><span>Last Result (synced)</span><b>{data.lastResult ? `${GAME_NAMES[data.lastResult.game] ?? data.lastResult.game} ${data.lastResult.finalDigit ?? "—"}` : "—"}</b></div>
-          </div>
-          <div className="admin-card">
-            <h3>💰 GAME MONEY — RECEIVED FROM PLAYERS</h3>
-            <div className="kv"><span>Received this draw (player payments)</span><b>₹{totalPool}</b></div>
-            <div className="kv"><span>Total pool, all time</span><b>₹{data.totals.totalPoolAllTime}</b></div>
-            <div className="kv"><span>In player wallets</span><b>₹{data.totals.walletTotal}</b></div>
-            <div className="kv"><span>Latest test withdrawal</span><b>{data.withdrawals[0] ? `₹${data.withdrawals[0].amount} → ${data.withdrawals[0].upiId}` : "—"}</b></div>
-            <p style={{ fontSize: 12, margin: "6px 0 0", lineHeight: 1.5 }}>
-              Every amount a player pays for a bet lands here automatically — admin manages the full game amount from this panel.
-            </p>
-          </div>
-          <div className="admin-card wide">
-            <h3>👥 PLAYER ACCOUNTS — ADD / EDIT AMOUNT (ADMIN ONLY)</h3>
-            <UsersSection token={props.token} data={data} />
-            <p style={{ fontSize: 12, margin: "6px 0 0", lineHeight: 1.5 }}>
-              Type an amount on any player → <b style={{ color: "#fff" }}>Add</b> increases Deposit, <b style={{ color: "#fff" }}>Set</b> replaces it. Only admin can edit amounts — players cannot.
-            </p>
-          </div>
-          <div className="admin-card">
-            <h3>QR — SEND &amp; RECEIVE AMOUNT (ADMIN)</h3>
-            <AdminQrSection token={props.token} />
-          </div>
-          <div className="admin-card">
-            <h3>SYNC LOG</h3>
-            <div className="log">
-              {(() => {
-                const entries = [
-                  ...(data.overrideLog ?? []).map((l) => ({
-                    at: l.createdAt,
-                    text: `Swap armed — ${GAME_NAMES[l.game] ?? l.game} draw #${l.roundId} → digit ${l.digit}`,
-                  })),
-                  ...(data.balanceAdjustments ?? []).map((a) => ({
-                    at: a.createdAt,
-                    text: `${a.mode === "add" ? "Added" : "Set"} ₹${a.amount} ${a.mode === "add" ? "to" : "for"} ${a.name || a.phone} (Deposit ₹${a.previousDeposit} → ₹${a.newDeposit})`,
-                  })),
-                ].sort((x, y) => y.at - x.at).slice(0, 6);
-                if (entries.length === 0) {
-                  return (
-                    <div>
-                      <span>—</span>
-                      <em style={{ fontStyle: "normal" }}>Admin connected • Same Draw ID as Player</em>
-                    </div>
-                  );
-                }
-                return entries.map((e, i) => (
-                  <div key={i}>
-                    <span>{fmtTime(e.at)}</span>
-                    <em style={{ fontStyle: "normal" }}>{e.text}</em>
-                  </div>
-                ));
-              })()}
-            </div>
-          </div>
-          <div className="admin-actions" style={{ gridColumn: "1/-1" }}>
-            <button className="btn-admin full" type="button" onClick={() => setChartOpen(true)}>
-              View Full Day Chart — 25 Draws
-            </button>
-          </div>
-          <p className="admin-note">
-            In production both sides read <b>one draw record</b> from the server. Changing time/result in Admin instantly reflects on Player — no manual refresh.
-          </p>
-        </div>
-      </main>
-
-      {/* Per-game live counts + swap panels, and the rest of the console,
-          in a second board below. */}
-      <div className="board">
-        <div style={{ background: "#fff", padding: "16px 18px 20px" }}>
-      {(data.games ?? []).map((g) => {
-        const round = g.round;
-        if (!round) return null;
-        const maxCount = Math.max(1, ...round.counts);
-        return (
-          <section key={g.game} aria-label={g.name} className="mt-6">
-            <div className="flex flex-wrap items-baseline justify-between gap-2">
-              <h2 className="font-display text-xl font-bold">
-                {g.name}{" "}
-                <span className="text-xs font-normal tracking-widest text-[var(--dim)]">
-                  {g.sub}
-                </span>
-              </h2>
-              <span className="mono text-sm text-[var(--dim)]">
-                Draw #{round.id} ·{" "}
-                {round.overrideDigit !== null
-                  ? `swap armed → digit ${round.overrideDigit}`
-                  : `auto winner now: ${round.projectedAutoDigit ?? "—"}`}
-              </span>
-            </div>
-            <div className="mt-4 grid grid-cols-5 gap-2 lg:grid-cols-10">
-              {round.counts.map((count, d) => {
-                const isProjected =
-                  data.phase === "betting" &&
-                  round.overrideDigit === null &&
-                  round.projectedAutoDigit === d;
-                const isSwapped = round.overrideDigit === d;
-                return (
-                  <div
-                    key={d}
-                    className={`border px-2 py-3 text-center ${
-                      isSwapped
-                        ? "border-[var(--accent)] bg-[var(--surface-2)]"
-                        : isProjected
-                          ? "border-[var(--win)] bg-[var(--surface)]"
-                          : "border-[var(--border)] bg-[var(--surface)]"
-                    }`}
-                  >
-                    <p className="font-display text-3xl font-bold">{d}</p>
-                    <div className="mx-auto mt-2 h-1.5 w-full bg-[var(--surface-2)]">
-                      <div
-                        className="h-full bg-[var(--accent)]"
-                        style={{ width: `${(count / maxCount) * 100}%` }}
-                      />
-                    </div>
-                    <p className="mono mt-2 text-lg font-bold">{count}</p>
-                    <p className="text-xs text-[var(--dim)]">
-                      entries · ₹{round.stakes[d] ?? 0}
-                    </p>
-                    <p className="text-xs text-[var(--dim)]">
-                      {round.playerCounts[d] ?? 0} players ·{" "}
-                      {round.crowdCounts[d] ?? 0} crowd
-                    </p>
-                    {isSwapped && (
-                      <p className="mt-1 text-xs font-bold text-[var(--accent)]">
-                        SWAP ARMED
-                      </p>
-                    )}
-                    {isProjected && (
-                      <p className="mt-1 text-xs font-bold text-[var(--win)]">
-                        AUTO WINNER
-                      </p>
-                    )}
-                  </div>
-                );
-              })}
-            </div>
-            <SwapPanel
-              token={props.token}
-              game={g.game}
-              gameName={g.name}
-              roundId={round.id}
-              bettingOpen={data.phase === "betting"}
-              secondsLeft={seconds}
-              armedDigit={round.overrideDigit}
-            />
-          </section>
-        );
-      })}
-
-      {data.lastResult && <LastResult row={data.lastResult} />}
-
-      {/* Totals */}
-      <section aria-label="Game totals" className="mt-8">
-        <h2 className="font-display text-lg font-bold">Totals</h2>
-        <div className="mono mt-3 grid grid-cols-2 gap-2 sm:grid-cols-3 lg:grid-cols-6">
-          <Total label="Registered users" value={String(data.totals.userCount)} />
-          <Total label="In player wallets" value={`₹${data.totals.walletTotal}`} />
-          <Total label="Rounds settled" value={String(data.totals.roundsSettled)} />
-          <Total label="Pool, all time" value={`₹${data.totals.totalPoolAllTime}`} />
-          <Total label="Paid out, all time" value={`₹${data.totals.totalPayoutAllTime}`} />
-          <Total
-            label="Withdrawals pending"
-            value={`${data.totals.pendingWithdrawals} · ₹${data.totals.pendingWithdrawalAmount}`}
-          />
-        </div>
-      </section>
-
-      <LiveStatisticsSection data={data} />
-
-      <AdminLastResultsSection data={data} />
-
-
-      <BroadcastPanel token={props.token} data={data} />
-
-      {/* Withdrawals */}
-      <section aria-label="Payout overview" className="mt-8">
-        <h2 className="font-display text-lg font-bold">
-          Payouts — test withdrawals
-        </h2>
-        {data.withdrawals.length === 0 ? (
-          <p className="mt-2 text-sm text-[var(--dim)]">
-            No test withdrawals yet. Simulated payouts (Processing → Paid)
-            will be listed here.
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-[var(--border)] border border-[var(--border)]">
-            {data.withdrawals.map((w) => (
-              <li
-                key={w.id}
-                className="flex flex-wrap items-center justify-between gap-2 px-3 py-2 text-sm"
-              >
-                <span className="mono">
-                  ₹{w.amount} → {w.upiId}
-                  <span className="block text-xs text-[var(--dim)]">
-                    {w.phone} · {fmtDateTime(w.createdAt)} · {w.ref}
-                  </span>
-                </span>
-                <span
-                  className={`px-2 py-0.5 text-xs font-bold ${
-                    w.status === "paid"
-                      ? "bg-[var(--win)] text-[var(--accent-text)]"
-                      : "bg-[var(--surface-2)] text-[var(--dim)]"
-                  }`}
-                >
-                  {w.status.toUpperCase()}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* Round history */}
-      <section aria-label="Round history" className="mt-8">
-        <h2 className="font-display text-lg font-bold">Round history</h2>
-        {data.history.length === 0 ? (
-          <p className="mt-2 text-sm text-[var(--dim)]">
-            No settled draws yet — the first result lands at the next 30-minute draw
-            after the round opens.
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-[var(--border)] border border-[var(--border)]">
-            {data.history.map((r) => (
-              <HistoryItem key={r.id} row={r} />
-            ))}
-          </ul>
-        )}
-      </section>
-
-      {/* Swap log */}
-      <section aria-label="Swap log" className="mt-8">
-        <h2 className="font-display text-lg font-bold">Swap log</h2>
-        {data.overrideLog.length === 0 ? (
-          <p className="mt-2 text-sm text-[var(--dim)]">
-            No result swaps yet. Every swap armed from this console is
-            recorded here by round and digit.
-          </p>
-        ) : (
-          <ul className="mt-3 divide-y divide-[var(--border)] border border-[var(--border)]">
-            {data.overrideLog.map((l) => (
-              <li key={l.id} className="px-3 py-2 text-sm">
-                Round #{l.roundId} — result swapped to digit{" "}
-                <span className="font-display font-bold">{l.digit}</span>
-                <span className="block text-xs text-[var(--dim)]">
-                  {fmtTime(l.createdAt)} · {fmtDateTime(l.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </section>
-        </div>
-      </div>
-      {chartOpen && (
-        <AdminChartModal
-          results={data.lastResults}
-          onClose={() => setChartOpen(false)}
-        />
-      )}
-    </>
-  );
-}
-
-type UserRow = AdminState["users"][number];
-
-function StatusBadge(props: { status: UserRow["status"] }) {
-  const styles =
-    props.status === "playing"
-      ? "bg-[var(--win)] text-[var(--accent-text)]"
-      : props.status === "watching"
-        ? "bg-[var(--accent)] text-[var(--accent-text)]"
-        : "bg-[var(--surface-2)] text-[var(--dim)]";
-  return (
-    <span className={`px-2 py-0.5 text-xs font-bold ${styles}`}>
-      {props.status.toUpperCase()}
-    </span>
-  );
-}
-
-function UsersSection(props: { token: string; data: AdminState }) {
-  const { data } = props;
-  const queryClient = useQueryClient();
-  const [query, setQuery] = useState("");
-  const [selectedId, setSelectedId] = useState<number | null>(null);
-  const [checkedIds, setCheckedIds] = useState<number[]>([]);
-  const [bulkLimit, setBulkLimit] = useState("10");
-  const [bulkError, setBulkError] = useState("");
-  const [bulkDone, setBulkDone] = useState("");
-  const [bulkAdjustMode, setBulkAdjustMode] = useState<"add" | "set">("add");
-  const [bulkAdjustAmount, setBulkAdjustAmount] = useState("500");
-  const [bulkAdjustNote, setBulkAdjustNote] = useState("");
-  const [bulkAdjustError, setBulkAdjustError] = useState("");
-  const [bulkAdjustDone, setBulkAdjustDone] = useState("");
-
-  const q = query.trim().toLowerCase();
-  const filtered = q
-    ? data.users.filter(
-        (u) =>
-          u.name.toLowerCase().includes(q) ||
-          u.phone.toLowerCase().includes(q) ||
-          u.upiId.toLowerCase().includes(q),
-      )
-    : data.users;
-
-  const allFilteredChecked =
-    filtered.length > 0 &&
-    filtered.every((u) => checkedIds.includes(u.id));
-
-  const toggleUser = (id: number) => {
-    setCheckedIds((prev) =>
-      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
-    );
-    setBulkDone("");
-  };
-
-  const toggleAllFiltered = () => {
-    setCheckedIds((prev) => {
-      if (filtered.every((u) => prev.includes(u.id))) {
-        return prev.filter((id) => !filtered.some((u) => u.id === id));
-      }
-      return [...new Set([...prev, ...filtered.map((u) => u.id)])];
-    });
-    setBulkDone("");
-  };
-
-  const adjustBulk = useMutation({
-    mutationFn: async () =>
-      await api.adjustBalance({
-        token: props.token,
-        userIds: checkedIds,
-        mode: bulkAdjustMode,
-        amount: Number(bulkAdjustAmount),
-        note: bulkAdjustNote.trim(),
-      }),
-    onSuccess: (res) => {
-      setBulkAdjustDone(
-        bulkAdjustMode === "add"
-          ? `Added ₹${res.amount} to the Deposit Amount of ${res.updated} selected user${res.updated === 1 ? "" : "s"}. Each edit is in the adjustment history below.`
-          : `Set the Deposit Amount to ₹${res.amount} for ${res.updated} selected user${res.updated === 1 ? "" : "s"}. Each edit is in the adjustment history below.`,
-      );
-      setBulkAdjustError("");
-      setCheckedIds([]);
-      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
-    },
-    onError: (e) => {
-      setBulkAdjustError(
-        e instanceof Error
-          ? e.message
-          : "The balance adjustment could not be saved.",
-      );
-      setBulkAdjustDone("");
-    },
-  });
-
-  const setLimit = useMutation({
-    mutationFn: async () =>
-      await api.setClaimLimit({
-        token: props.token,
-        userIds: checkedIds,
-        limit: Number(bulkLimit),
-      }),
-    onSuccess: (res) => {
-      setBulkDone(
-        `Claim limit set to ${res.limit} claims in 12 hours for ${res.updated} selected user${res.updated === 1 ? "" : "s"}. This is the limit now enforced when they claim their Winning Amount.`,
-      );
-      setBulkError("");
-      setCheckedIds([]);
-      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
-    },
-    onError: (e) => {
-      setBulkError(
-        e instanceof Error ? e.message : "The claim limit could not be saved.",
-      );
-      setBulkDone("");
-    },
-  });
-
-  return (
-    <section aria-label="Users" className="mt-8">
-      <h2 className="font-display text-lg font-bold">Users</h2>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        Everyone who has signed up, with login, wallet, bets and wins.
-        Status is live: <strong>playing</strong> means a bet in the current
-        round, <strong>watching</strong> means logged in on the site right
-        now without a bet this round. The <strong>claim limit</strong>{" "}
-        column shows how many Winning Amount claims each user may make in
-        12 hours (default 5) — tick users and set a new limit below, or
-        open a profile to change one user.
-      </p>
-
-      <div className="mono mt-3 grid grid-cols-3 gap-2 text-center">
-        <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-          <p className="text-2xl font-bold">{data.presence.online}</p>
-          <p className="text-xs text-[var(--dim)]">online now</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-          <p className="text-2xl font-bold text-[var(--win)]">
-            {data.presence.playing}
-          </p>
-          <p className="text-xs text-[var(--dim)]">playing this round</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--surface)] px-2 py-3">
-          <p className="text-2xl font-bold text-[var(--accent)]">
-            {data.presence.watching}
-          </p>
-          <p className="text-xs text-[var(--dim)]">watching, not betting</p>
-        </div>
-      </div>
-
-      <label
-        htmlFor="user-search"
-        className="mt-4 block text-sm text-[var(--dim)]"
-      >
-        Search a user by name, mobile number or UPI ID
-      </label>
-      <input
-        id="user-search"
-        type="search"
-        value={query}
-        onChange={(e) => setQuery(e.target.value)}
-        placeholder="e.g. Priya, 98765, priya@okhdfcbank"
-        className="mt-1 w-full border border-[var(--border)] bg-[var(--surface)] px-3 py-2"
-      />
-
-      {/* Bulk claim-limit control for the ticked users */}
-      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
-        <p className="text-sm font-bold">
-          Winning Amount claim limit —{" "}
-          {checkedIds.length === 0
-            ? "tick users in the table to select them"
-            : `${checkedIds.length} user${checkedIds.length === 1 ? "" : "s"} selected`}
-        </p>
-        <form
-          className="mt-2 flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (checkedIds.length === 0) {
-              setBulkError(
-                "Tick at least one user in the table first, then set their claim limit.",
-              );
-              setBulkDone("");
-              return;
-            }
-            const n = Number(bulkLimit);
-            if (!Number.isInteger(n) || n < 1 || n > 100) {
-              setBulkError(
-                "Enter a whole-number claim limit between 1 and 100.",
-              );
-              setBulkDone("");
-              return;
-            }
-            setLimit.mutate();
-          }}
-        >
-          <div>
-            <label
-              htmlFor="bulk-claim-limit"
-              className="block text-xs text-[var(--dim)]"
-            >
-              Claims allowed in 12 hours
-            </label>
-            <input
-              id="bulk-claim-limit"
-              name="limit"
-              type="number"
-              inputMode="numeric"
-              value={bulkLimit}
-              onChange={(e) => setBulkLimit(e.target.value)}
-              className="mono mt-1 w-28 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={setLimit.isPending || checkedIds.length === 0}
-            className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
-          >
-            {setLimit.isPending
-              ? "Saving…"
-              : `Set limit for ${checkedIds.length} selected`}
-          </button>
-          {checkedIds.length > 0 && (
-            <button
-              type="button"
-              onClick={() => setCheckedIds([])}
-              className="border border-[var(--border)] px-3 py-2 text-sm"
-            >
-              Clear selection
-            </button>
-          )}
-        </form>
-        <p className="mt-2 text-xs text-[var(--dim)]">
-          Default is 5 claims in 12 hours. A custom limit replaces the
-          default for those users and is enforced when they claim their
-          Winning Amount (claimable only above ₹150).
-        </p>
-        {bulkDone && (
-          <p role="status" className="mt-2 text-sm text-[var(--win)]">
-            {bulkDone}
-          </p>
-        )}
-        {bulkError && (
-          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
-            {bulkError}
-          </p>
-        )}
-      </div>
-
-      {/* Bulk Deposit Amount adjustment for the ticked users */}
-      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
-        <p className="text-sm font-bold">
-          Deposit Amount — add / set for{" "}
-          {checkedIds.length === 0
-            ? "ticked users in the table"
-            : `${checkedIds.length} selected user${checkedIds.length === 1 ? "" : "s"}`}
-        </p>
-        <p className="mt-1 text-xs text-[var(--dim)]">
-          Only the Deposit Amount can be changed here — Winning Amount is
-          never edited directly (wins only come from game payouts). Every
-          edit is recorded in the adjustment history below and in each
-          player&apos;s wallet statement, and the player is notified.
-        </p>
-        <form
-          className="mt-2 flex flex-wrap items-end gap-2"
-          onSubmit={(e) => {
-            e.preventDefault();
-            if (checkedIds.length === 0) {
-              setBulkAdjustError(
-                "Tick at least one user in the table first, then adjust their Deposit Amount.",
-              );
-              setBulkAdjustDone("");
-              return;
-            }
-            const n = Number(bulkAdjustAmount);
-            if (
-              !Number.isInteger(n) ||
-              n < (bulkAdjustMode === "add" ? 1 : 0) ||
-              n > 50000
-            ) {
-              setBulkAdjustError(
-                bulkAdjustMode === "add"
-                  ? "Enter a whole-number amount between ₹1 and ₹50,000 to add."
-                  : "Enter a whole-number amount between ₹0 and ₹50,000 to set.",
-              );
-              setBulkAdjustDone("");
-              return;
-            }
-            adjustBulk.mutate();
-          }}
-        >
-          <div>
-            <label
-              htmlFor="bulk-adjust-mode"
-              className="block text-xs text-[var(--dim)]"
-            >
-              Action
-            </label>
-            <select
-              id="bulk-adjust-mode"
-              value={bulkAdjustMode}
-              onChange={(e) =>
-                setBulkAdjustMode(e.target.value as "add" | "set")
-              }
-              className="mt-1 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-            >
-              <option value="add">Add ₹ to Deposit</option>
-              <option value="set">Set Deposit to ₹</option>
-            </select>
-          </div>
-          <div>
-            <label
-              htmlFor="bulk-adjust-amount"
-              className="block text-xs text-[var(--dim)]"
-            >
-              Amount ₹ (max ₹50,000)
-            </label>
-            <input
-              id="bulk-adjust-amount"
-              name="amount"
-              type="number"
-              inputMode="numeric"
-              value={bulkAdjustAmount}
-              onChange={(e) => setBulkAdjustAmount(e.target.value)}
-              className="mono mt-1 w-32 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-            />
-          </div>
-          <div className="min-w-48 flex-1">
-            <label
-              htmlFor="bulk-adjust-note"
-              className="block text-xs text-[var(--dim)]"
-            >
-              Note (optional, shown to the player)
-            </label>
-            <input
-              id="bulk-adjust-note"
-              name="note"
-              value={bulkAdjustNote}
-              onChange={(e) => setBulkAdjustNote(e.target.value)}
-              placeholder="e.g. Test credit"
-              className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-            />
-          </div>
-          <button
-            type="submit"
-            disabled={adjustBulk.isPending || checkedIds.length === 0}
-            className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
-          >
-            {adjustBulk.isPending
-              ? "Saving…"
-              : bulkAdjustMode === "add"
-                ? `Add to ${checkedIds.length} selected`
-                : `Set for ${checkedIds.length} selected`}
-          </button>
-        </form>
-        {bulkAdjustDone && (
-          <p role="status" className="mt-2 text-sm text-[var(--win)]">
-            {bulkAdjustDone}
-          </p>
-        )}
-        {bulkAdjustError && (
-          <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
-            {bulkAdjustError}
-          </p>
-        )}
-      </div>
-
-      {/* Adjustment audit history — older backends send no
-          balanceAdjustments list, so default to empty instead of throwing. */}
-      <div className="mt-3 border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
-        <p className="text-sm font-bold">
-          Balance adjustment history — latest{" "}
-          {(data.balanceAdjustments ?? []).length}
-        </p>
-        {(data.balanceAdjustments ?? []).length === 0 ? (
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            No admin balance adjustments yet. Adds and sets made here, in a
-            user profile, or by an admin QR send will appear here with the
-            previous and new Deposit Amount.
-          </p>
-        ) : (
-          <ul className="mono mt-2 divide-y divide-[var(--border)] text-sm">
-            {(data.balanceAdjustments ?? []).map((a) => (
-              <li
-                key={a.id}
-                className="flex flex-wrap justify-between gap-2 py-1.5"
-              >
-                <span>
-                  {a.mode === "add" ? "Added" : "Set"} ₹{a.amount} ·{" "}
-                  {a.name || a.phone} ({a.phone})
-                  {a.note ? ` · “${a.note}”` : ""}
-                </span>
-                <span className="text-right">
-                  Deposit ₹{a.previousDeposit} → ₹{a.newDeposit} ·{" "}
-                  {fmtDateTime(a.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        )}
-      </div>
-
-      {data.users.length === 0 ? (
-        <p className="mt-3 text-sm text-[var(--dim)]">
-          No players have signed up yet. Signups, logins, wallet balances
-          and play history will appear here as people register and play.
-        </p>
-      ) : filtered.length === 0 ? (
-        <p className="mt-3 text-sm text-[var(--dim)]">
-          No user matches “{query}”. Try a different name, mobile number or
-          UPI ID.
-        </p>
-      ) : (
-        <div className="mt-3 overflow-x-auto border border-[var(--border)]">
-          <table className="w-full min-w-[900px] text-left text-sm">
-            <thead className="bg-[var(--surface)] text-[var(--dim)]">
-              <tr>
-                <th className="px-3 py-2 font-medium">
-                  <input
-                    type="checkbox"
-                    aria-label="Select all users shown"
-                    checked={allFilteredChecked}
-                    onChange={toggleAllFiltered}
-                    className="h-4 w-4 align-middle"
-                  />
-                </th>
-                <th className="px-3 py-2 font-medium">Player</th>
-                <th className="px-3 py-2 font-medium">UPI ID</th>
-                <th className="px-3 py-2 font-medium">Last login</th>
-                <th className="px-3 py-2 text-right font-medium">Deposit ₹</th>
-                <th className="px-3 py-2 text-right font-medium">Winning ₹</th>
-                <th className="px-3 py-2 text-right font-medium">Bets</th>
-                <th className="px-3 py-2 text-right font-medium">Wins</th>
-                <th className="px-3 py-2 text-right font-medium">Won</th>
-                <th className="px-3 py-2 font-medium">Claim limit (12h)</th>
-                <th className="px-3 py-2 font-medium">Status</th>
-                <th className="px-3 py-2 font-medium">
-                  <span className="sr-only">Open profile</span>
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {filtered.map((u) => (
-                <tr key={u.id} className="border-t border-[var(--border)]">
-                  <td className="px-3 py-2">
-                    <input
-                      type="checkbox"
-                      aria-label={`Select ${u.name || u.phone} for claim limit change`}
-                      checked={checkedIds.includes(u.id)}
-                      onChange={() => toggleUser(u.id)}
-                      className="h-4 w-4 align-middle"
-                    />
-                  </td>
-                  <td className="px-3 py-2">
-                    <span className="font-medium">{u.name || "—"}</span>
-                    <span className="mono block text-xs text-[var(--dim)]">
-                      {u.phone} · signed up {fmtDateTime(u.createdAt)}
-                    </span>
-                  </td>
-                  <td className="mono px-3 py-2">{u.upiId || "—"}</td>
-                  <td className="px-3 py-2 text-xs">
-                    {u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : "—"}
-                  </td>
-                  <td className="mono px-3 py-2 text-right">
-                    ₹{u.depositBalance}
-                  </td>
-                  <td className="mono px-3 py-2 text-right font-bold">
-                    ₹{u.winningBalance}
-                  </td>
-                  <td className="mono px-3 py-2 text-right">{u.entries}</td>
-                  <td className="mono px-3 py-2 text-right">{u.totalWins}</td>
-                  <td className="mono px-3 py-2 text-right">₹{u.won}</td>
-                  <td className="px-3 py-2">
-                    <span className="mono font-bold">
-                      {u.claimLimit} claims
-                    </span>
-                    {u.claimLimitCustom ? (
-                      <span className="ml-1 bg-[var(--accent)] px-1.5 py-0.5 text-[11px] font-bold text-[var(--accent-text)]">
-                        CUSTOM
-                      </span>
-                    ) : (
-                      <span className="ml-1 text-[11px] text-[var(--dim)]">
-                        default
-                      </span>
-                    )}
-                    <span className="block text-xs text-[var(--dim)]">
-                      {u.claimsUsed12h} used · {u.claimsRemaining} left
-                      {u.claimLimitUpdatedAt
-                        ? ` · set ${fmtDateTime(u.claimLimitUpdatedAt)}`
-                        : ""}
-                    </span>
-                  </td>
-                  <td className="px-3 py-2">
-                    <StatusBadge status={u.status} />
-                  </td>
-                  <td className="px-3 py-2 text-right">
-                    <button
-                      type="button"
-                      aria-label={`Open profile of ${u.name || u.phone}`}
-                      onClick={() => setSelectedId(u.id)}
-                      className="border border-[var(--border)] px-2 py-1 text-xs font-bold"
-                    >
-                      View profile
-                    </button>
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-
-      {selectedId !== null && (
-        <UserDetail
+function AdminPage(props: {
+  page: Page;
+  token: string;
+  data: AdminState;
+  serverNow: number;
+  selectedUserId: number | null;
+  userSearch: string;
+  onUserSearch: (value: string) => void;
+  userPage: number;
+  onUserPage: (page: number) => void;
+  onSelectUser: (userId: number | null) => void;
+  onOpenProfile: (userId: number) => void;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  switch (props.page) {
+    case "dashboard":
+      return <DashboardPage data={props.data} serverNow={props.serverNow} />;
+    case "payouts":
+      return <PayoutsPage data={props.data} />;
+    case "claims":
+      return <ClaimsPage token={props.token} data={props.data} onNotice={props.onNotice} />;
+    case "treasury":
+      return <TreasuryPage token={props.token} onNotice={props.onNotice} />;
+    case "draw-swap":
+      return <DrawSwapPage token={props.token} data={props.data} onNotice={props.onNotice} />;
+    case "users":
+      return (
+        <UsersPage
           token={props.token}
-          userId={selectedId}
-          onClose={() => setSelectedId(null)}
+          data={props.data}
+          search={props.userSearch}
+          onSearch={props.onUserSearch}
+          page={props.userPage}
+          onPage={props.onUserPage}
+          onOpenProfile={props.onOpenProfile}
+          onNotice={props.onNotice}
         />
+      );
+    case "wallet-qr":
+      return <WalletQrPage token={props.token} data={props.data} />;
+    case "broadcast":
+      return <BroadcastPage token={props.token} data={props.data} onNotice={props.onNotice} />;
+    case "stats":
+      return <StatsPage data={props.data} />;
+    case "result-chart":
+      return <ResultChartPage data={props.data} />;
+    case "profile":
+      return (
+        <ProfilePage
+          token={props.token}
+          data={props.data}
+          selectedUserId={props.selectedUserId}
+          onSelectUser={props.onSelectUser}
+          onNotice={props.onNotice}
+        />
+      );
+    case "about":
+      return <AboutPage />;
+  }
+}
+
+function GameBoard(props: { data: AdminState; game: Game }) {
+  const { data, game } = props;
+  const round = game.round;
+  const projected = round?.projectedAutoDigit ?? null;
+  const swapped = round?.overrideDigit ?? null;
+  return (
+    <section className="card" aria-label={`${game.name} current draw`}>
+      <div className="game-title">
+        <span className={`game-pill ${game.game}`}>{game.name} — {game.sub}</span>
+        <b>
+          {swapped !== null
+            ? `SWAP → ${swapped}`
+            : projected !== null
+              ? `Projected auto → ${projected}`
+              : "Projected auto → —"}
+        </b>
+      </div>
+      {!round ? (
+        <div className="empty">No current round for this game. Draws run 9:00 AM–9:00 PM IST.</div>
+      ) : (
+        <>
+          <div className="digits" aria-label={`${game.name} digit entries`}>
+            {round.counts.map((count, digit) => (
+              <div
+                key={digit}
+                className={`digit${swapped === digit ? " swapped" : projected === digit ? " projected" : ""}`}
+              >
+                <div className="d">{digit}</div>
+                <div className="c">{count} entries</div>
+                <div className="c">{money(round.stakes[digit] ?? 0)}</div>
+              </div>
+            ))}
+          </div>
+          <div style={{ marginTop: 12 }}>
+            <div className="kv"><span>Quantity</span><b>{round.totalEntries}</b></div>
+            <div className="kv"><span>Amount</span><b>{money(round.totalPool)}</b></div>
+            <div className="kv"><span>Player entries</span><b>{round.playerCounts.reduce((a, b) => a + b, 0)}</b></div>
+            <div className="kv"><span>Crowd entries</span><b>{round.crowdCounts.reduce((a, b) => a + b, 0)}</b></div>
+            <div className="kv"><span>Last result</span><b>{lastResultFor(data, game.game) ?? "—"}</b></div>
+          </div>
+        </>
       )}
     </section>
   );
 }
 
-function UserDetail(props: {
+function DashboardPage(props: { data: AdminState; serverNow: number }) {
+  const { data } = props;
+  const currentEntries = data.games.reduce((sum, g) => sum + (g.round?.totalEntries ?? 0), 0);
+  const currentPool = data.games.reduce((sum, g) => sum + (g.round?.totalPool ?? 0), 0);
+  return (
+    <section className="admin-page" aria-label="Dashboard page">
+      <h1>Dashboard</h1>
+      <p className="lead">
+        Current draw shared with the player site. Ticket ₹11 · Win 2× ·{" "}
+        {phaseLabel(data)} · countdown {countdown(data, props.serverNow)}.
+      </p>
+      <div className="grid four">
+        <div className="card navy"><div className="label">Current draw pool</div><div className="stat">{money(currentPool)}</div><div>{currentEntries} entries</div></div>
+        <div className="card"><div className="label">Game money held</div><div className="stat">{money(data.totals.walletTotal)}</div><div className="muted">Deposit {money(data.totals.depositHeld)} · Winning {money(data.totals.winningHeld)}</div></div>
+        <div className="card"><div className="label">Registered players</div><div className="stat">{data.totals.userCount}</div><div className="muted">{data.presence.online} online now</div></div>
+        <div className="card"><div className="label">Next draw</div><div className="stat">{fmtDrawTime(data.drawAt ?? data.nextDrawAt)}</div><div className="muted">{data.drawId ?? fmtDateTime(data.nextDrawAt)}</div></div>
+      </div>
+      <div className="grid" style={{ marginTop: 14 }}>
+        {data.games.map((game) => <GameBoard key={game.game} data={data} game={game} />)}
+      </div>
+    </section>
+  );
+}
+
+function PayoutsPage(props: { data: AdminState }) {
+  const { data } = props;
+  return (
+    <section className="admin-page" aria-label="Payouts page">
+      <h1>Payouts</h1>
+      <p className="lead">Current-draw payout exposure from the same entries players see. Winning entries pay 2× stake.</p>
+      <div className="grid three">
+        {data.games.map((game) => {
+          const range = payoutRange(game);
+          const effectiveDigit = game.round?.overrideDigit ?? game.round?.projectedAutoDigit ?? null;
+          const effectivePayout = payoutForDigit(game, effectiveDigit);
+          const pool = game.round?.totalPool ?? 0;
+          return (
+            <section key={game.game} className="card" aria-label={`${game.name} payout overview`}>
+              <div className="game-title"><span className={`game-pill ${game.game}`}>{game.name}</span><b>{effectiveDigit === null ? "No result yet" : `Digit ${effectiveDigit}`}</b></div>
+              <div className="kv"><span>Pool</span><b>{money(pool)}</b></div>
+              <div className="kv"><span>Payout if projected/swap wins</span><b>{money(effectivePayout)}</b></div>
+              <div className="kv"><span>Lowest payout</span><b>{money(range.lowest)}</b></div>
+              <div className="kv"><span>Highest payout</span><b>{money(range.highest)}</b></div>
+              <div className="kv"><span>House keeps</span><b>{money(pool - effectivePayout)}</b></div>
+            </section>
+          );
+        })}
+      </div>
+      <section className="card" style={{ marginTop: 14 }} aria-label="Payout totals">
+        <h2>Totals</h2>
+        <div className="kv"><span>Today pool</span><b>{money(data.totals.todayPool)}</b></div>
+        <div className="kv"><span>Today payout</span><b>{money(data.totals.todayPayout)}</b></div>
+        <div className="kv"><span>Today house</span><b>{money(data.totals.todayHouse)}</b></div>
+        <div className="kv"><span>All-time pool</span><b>{money(data.totals.totalPoolAllTime)}</b></div>
+        <div className="kv"><span>All-time payout</span><b>{money(data.totals.totalPayoutAllTime)}</b></div>
+        <div className="kv"><span>Pending claims</span><b>{data.totals.pendingWithdrawals} · {money(data.totals.pendingWithdrawalAmount)}</b></div>
+      </section>
+    </section>
+  );
+}
+
+
+function TreasuryPage(props: {
+  token: string;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [payload, setPayload] = useState("");
+  const [preview, setPreview] = useState<Awaited<ReturnType<typeof api.adminScanReceipt>> | null>(null);
+  const [busy, setBusy] = useState(false);
+  const [redistUser, setRedistUser] = useState("");
+  const [redistAmount, setRedistAmount] = useState("");
+  const treasury = useQuery({
+    queryKey: ["admin-treasury", props.token],
+    queryFn: () => api.getAdminTreasury({ token: props.token }, { retries: 2 }),
+    refetchInterval: (query) => adminPollMs({ failureCount: query.state.fetchFailureCount, visible: document.visibilityState === "visible" }),
+  });
+  async function scan(code: string) {
+    setPayload(code); setBusy(true); setPreview(null);
+    try {
+      setPreview(await api.adminScanReceipt({ token: props.token, qrPayload: code }));
+    } catch (e) {
+      props.onNotice({ text: e instanceof Error ? e.message : "Receipt scan failed.", error: true });
+    } finally { setBusy(false); }
+  }
+  async function collect() {
+    if (!preview?.collectable) return;
+    setBusy(true);
+    try {
+      const r = await api.adminCollectReceipt(
+        { token: props.token, qrPayload: payload }, { idempotent: true });
+      props.onNotice({ text: `Collected ${r.amount} virtual currency. Treasury balance ${r.treasuryBalance}.` });
+      setPreview(null); setPayload("");
+      await queryClient.invalidateQueries({ queryKey: ["admin-treasury"] });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } catch (e) {
+      props.onNotice({ text: e instanceof Error ? e.message : "Collection failed.", error: true });
+    } finally { setBusy(false); }
+  }
+  async function redistribute() {
+    const userId = Number(redistUser); const amount = Number(redistAmount);
+    if (!Number.isInteger(userId) || userId < 1 || !Number.isInteger(amount) || amount < 1) {
+      props.onNotice({ text: "Enter a player ID and whole-number amount.", error: true }); return;
+    }
+    setBusy(true);
+    try {
+      const r = await api.adminRedistributeTreasury(
+        { token: props.token, userId, amount }, { idempotent: true });
+      props.onNotice({ text: `Redistributed ${r.amount} virtual currency. Treasury balance ${r.treasuryBalance}.` });
+      setRedistAmount("");
+      await queryClient.invalidateQueries({ queryKey: ["admin-treasury"] });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } catch (e) {
+      props.onNotice({ text: e instanceof Error ? e.message : "Redistribution failed.", error: true });
+    } finally { setBusy(false); }
+  }
+  const t = treasury.data;
+  return (
+    <section className="admin-page" aria-label="Admin treasury page">
+      <h1>Admin Treasury</h1>
+      <p>Virtual game currency collected from player withdrawal receipts. Not cash or bank money.</p>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Balance</h2>
+        <div className="kv"><span>Available</span><b>{t?.balance ?? "…"}</b></div>
+        <div className="kv"><span>Total collected</span><b>{t?.totalCollected ?? "…"}</b></div>
+        <div className="kv"><span>Total redistributed</span><b>{t?.totalRedistributed ?? "…"}</b></div>
+      </section>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Collect withdrawal receipt</h2>
+        <QrScanner onCode={(code) => void scan(code)} />
+        <input aria-label="Receipt QR payload" placeholder="Or paste receipt QR text"
+          value={payload} onChange={(e) => setPayload(e.target.value)} />
+        <button disabled={busy || !payload} onClick={() => void scan(payload)}>Check receipt</button>
+        {preview && (
+          <div>
+            <div className="kv"><span>Receipt ID</span><b>{preview.receiptId}</b></div>
+            <div className="kv"><span>Player</span><b>{preview.playerName}</b></div>
+            <div className="kv"><span>Amount</span><b>{preview.amount} virtual currency</b></div>
+            <div className="kv"><span>Requested</span><b>{new Date(preview.createdAt).toLocaleString("en-IN", { timeZone: "Asia/Kolkata" })}</b></div>
+            <div className="kv"><span>Status</span><b>{preview.statusLabel}</b></div>
+            <button disabled={busy || !preview.collectable} onClick={() => void collect()}>
+              Confirm collection into treasury
+            </button>
+          </div>
+        )}
+      </section>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>Redistribute to player</h2>
+        <input aria-label="Player ID" placeholder="Player ID" value={redistUser}
+          onChange={(e) => setRedistUser(e.target.value)} />
+        <input aria-label="Amount" placeholder="Amount" value={redistAmount}
+          onChange={(e) => setRedistAmount(e.target.value)} />
+        <button disabled={busy} onClick={() => void redistribute()}>Redistribute</button>
+      </section>
+      <section className="card" style={{ marginTop: 14 }}>
+        <h2>History</h2>
+        {(t?.txns ?? []).map((x) => (
+          <div className="kv" key={x.id}>
+            <span>{x.kind} · {x.receiptId || x.ref} · {x.actorId}</span>
+            <b>{x.amount} → {x.balanceAfter}</b>
+          </div>
+        ))}
+      </section>
+    </section>
+  );
+}
+
+function ClaimsPage(props: {
+  token: string;
+  data: AdminState;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const guard = useRef(new ClaimOperationGuard());
+  const [statusFilter, setStatusFilter] = useState("all");
+  const [search, setSearch] = useState("");
+  const [selected, setSelected] = useState<{ claim: ClaimRow; action: ClaimAction } | null>(null);
+  const [reason, setReason] = useState("");
+  const [localError, setLocalError] = useState("");
+  const [optimistic, setOptimistic] = useState<Record<number, string>>({});
+  const [pendingId, setPendingId] = useState<number | null>(null);
+  const [retry, setRetry] = useState<{ claim: ClaimRow; action: ClaimAction; reason: string } | null>(null);
+
+  const claims = useMemo(() => {
+    const q = search.trim().toLowerCase();
+    return props.data.withdrawals.filter((claim) => {
+      const status = reconcileClaimStatus(claim.status, optimistic[claim.id]);
+      if (statusFilter !== "all" && status !== statusFilter) return false;
+      if (!q) return true;
+      return [claim.id, claim.ref, claim.name, claim.phone, claim.upiId, status]
+        .join(" ")
+        .toLowerCase()
+        .includes(q);
+    });
+  }, [props.data.withdrawals, search, statusFilter, optimistic]);
+
+  const counts = useMemo(() => {
+    const result: Record<string, number> = {};
+    for (const claim of props.data.withdrawals) {
+      const status = reconcileClaimStatus(claim.status, optimistic[claim.id]);
+      result[status] = (result[status] ?? 0) + 1;
+    }
+    return result;
+  }, [props.data.withdrawals, optimistic]);
+
+  async function submit(claim: ClaimRow, action: ClaimAction, actionReason: string) {
+    const validation = validateClaimAction(action, actionReason);
+    if (validation) {
+      setLocalError(validation);
+      return;
+    }
+    const { operation, duplicate } = guard.current.begin(
+      claim.id,
+      action,
+      actionReason,
+    );
+    if (duplicate) return;
+    setPendingId(claim.id);
+    setLocalError("");
+    try {
+      const result = await api.adminClaimAction({
+        token: props.token,
+        withdrawalId: operation.withdrawalId,
+        action: operation.action,
+        reason: operation.reason,
+        idempotencyKey: operation.idempotencyKey,
+      });
+      guard.current.succeed();
+      setRetry(null);
+      setSelected(null);
+      setReason("");
+      setOptimistic((current) => ({ ...current, [claim.id]: result.status }));
+      props.onNotice({
+        text: `Claim #${result.withdrawalId} is now ${result.status}.`,
+      });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } catch (error) {
+      guard.current.fail();
+      const message = error instanceof Error ? error.message : "Claim action could not be completed.";
+      setLocalError(`${message} You can retry safely; the same idempotency key will be reused.`);
+      setRetry({ claim, action, reason: actionReason });
+      props.onNotice({ text: message, error: true });
+      await queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    } finally {
+      setPendingId(null);
+    }
+  }
+
+  return (
+    <section className="admin-page" aria-label="Claims management page">
+      <h1>Claims</h1>
+      <p className="lead">
+        Manage Winning Amount claims through the backend lifecycle. Wallet debits,
+        refunds, ledger verification, locking, and idempotency are enforced by the
+        backend; this page never changes a wallet directly.
+      </p>
+      <div className="grid four">
+        <div className="card"><div className="label">Processing</div><div className="stat">{counts.processing ?? 0}</div></div>
+        <div className="card"><div className="label">Approved</div><div className="stat">{counts.approved ?? 0}</div></div>
+        <div className="card"><div className="label">Paid</div><div className="stat">{counts.paid ?? 0}</div></div>
+        <div className="card"><div className="label">Pending amount</div><div className="stat">{money(props.data.totals.pendingWithdrawalAmount)}</div></div>
+      </div>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="Claim filters">
+        <div className="grid two">
+          <div>
+            <label htmlFor="claim-search">Search player, claim ID, ref, or UPI</label>
+            <input id="claim-search" value={search} onChange={(e) => setSearch(e.target.value)} placeholder="Search claims" />
+          </div>
+          <div>
+            <label htmlFor="claim-status-filter">Status</label>
+            <select id="claim-status-filter" value={statusFilter} onChange={(e) => setStatusFilter(e.target.value)}>
+              <option value="all">All statuses</option>
+              <option value="processing">Processing</option>
+              <option value="approved">Approved</option>
+              <option value="paid">Paid</option>
+              <option value="rejected">Rejected</option>
+              <option value="cancelled">Cancelled</option>
+              <option value="failed">Failed</option>
+            </select>
+          </div>
+        </div>
+        <div className="actions">
+          <button type="button" className="btn secondary" onClick={() => void queryClient.invalidateQueries({ queryKey: ["admin-state"] })}>
+            Refresh claims
+          </button>
+        </div>
+      </section>
+
+      {localError && (
+        <div className="notice error" role="alert" style={{ margin: "14px 0" }}>
+          <span>{localError}</span>
+          {retry && (
+            <button
+              type="button"
+              disabled={pendingId !== null}
+              onClick={() => void submit(retry.claim, retry.action, retry.reason)}
+            >
+              Retry safely
+            </button>
+          )}
+        </div>
+      )}
+
+      {selected && (
+        <section className="card claim-confirm" style={{ marginTop: 14 }} aria-label="Confirm claim action">
+          <h2>Confirm {claimActionLabel(selected.action).toLowerCase()}</h2>
+          <p>{claimConfirmationText(selected.action, selected.claim)}</p>
+          <div className="kv"><span>Player</span><b>{selected.claim.name || selected.claim.phone || `#${selected.claim.userId}`}</b></div>
+          <div className="kv"><span>UPI</span><b>{selected.claim.upiId}</b></div>
+          <div className="kv"><span>Current status</span><b>{reconcileClaimStatus(selected.claim.status, optimistic[selected.claim.id])}</b></div>
+          <label htmlFor="claim-action-reason">
+            Reason{claimActionRequiresReason(selected.action) ? " (required)" : " (optional)"}
+          </label>
+          <textarea
+            id="claim-action-reason"
+            value={reason}
+            onChange={(e) => setReason(e.target.value)}
+            maxLength={200}
+            rows={3}
+            placeholder={claimActionRequiresReason(selected.action) ? "Why is this claim being rejected/cancelled?" : "Optional admin note"}
+          />
+          <div className="actions">
+            <button
+              type="button"
+              className={`btn${selected.action === "reject" || selected.action === "cancel" ? " danger" : ""}`}
+              disabled={pendingId !== null}
+              onClick={() => void submit(selected.claim, selected.action, reason)}
+            >
+              {pendingId === selected.claim.id ? "Working…" : `Confirm ${claimActionLabel(selected.action).toLowerCase()}`}
+            </button>
+            <button
+              type="button"
+              className="btn secondary"
+              disabled={pendingId !== null}
+              onClick={() => { setSelected(null); setReason(""); setLocalError(""); }}
+            >
+              Back
+            </button>
+          </div>
+        </section>
+      )}
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="Claims list">
+        <h2>Claim requests</h2>
+        {claims.length === 0 ? (
+          <div className="empty">No claims match this view.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr>
+                  <th>Claim</th><th>Player</th><th>Amount / UPI</th><th>Status</th>
+                  <th>Created</th><th>Ledger</th><th>Actions</th>
+                </tr>
+              </thead>
+              <tbody>
+                {claims.map((claim) => {
+                  const status = reconcileClaimStatus(claim.status, optimistic[claim.id]);
+                  const actions = permittedClaimActions(status);
+                  return (
+                    <tr key={claim.id}>
+                      <td>
+                        <b>#{claim.id}</b>
+                        <div className="muted small">{claim.ref}</div>
+                        {claim.events.length > 0 && (
+                          <details className="claim-history">
+                            <summary>History ({claim.events.length})</summary>
+                            {claim.events.map((event) => (
+                              <div key={event.id} className="small">
+                                <b>{event.action}</b> {event.fromStatus || "new"} → {event.toStatus}
+                                <div className="muted">
+                                  {event.actorType}{event.actorId ? ` · ${event.actorId}` : ""} · {fmtDateTime(event.createdAt)}
+                                  {event.reason ? ` · ${event.reason}` : ""}
+                                </div>
+                              </div>
+                            ))}
+                          </details>
+                        )}
+                      </td>
+                      <td>
+                        <b>{claim.name || "Player"}</b>
+                        <div className="muted small">{claim.phone || `#${claim.userId}`}</div>
+                      </td>
+                      <td>
+                        <b>{money(claim.amount)}</b>
+                        <div className="muted small">{claim.upiId}</div>
+                      </td>
+                      <td><span className={`status claim-${status}`}>{status}</span></td>
+                      <td>
+                        {fmtDateTime(claim.createdAt)}
+                        {claim.paidAt && <div className="muted small">Paid {fmtDateTime(claim.paidAt)}</div>}
+                      </td>
+                      <td className="small">
+                        Debit {claim.walletTxnId ? `#${claim.walletTxnId}` : "not linked"}
+                        {claim.refundWalletTxnId && <div>Refund #{claim.refundWalletTxnId}</div>}
+                      </td>
+                      <td>
+                        {actions.length === 0 ? (
+                          <span className="muted small">No actions</span>
+                        ) : (
+                          <div className="claim-actions">
+                            {actions.map((action) => (
+                              <button
+                                key={action}
+                                type="button"
+                                className={`btn btn-sm${action === "reject" || action === "cancel" ? " danger" : action === "pay" ? " gold" : " secondary"}`}
+                                disabled={pendingId !== null}
+                                onClick={() => {
+                                  setSelected({ claim, action });
+                                  setReason("");
+                                  setLocalError("");
+                                }}
+                              >
+                                {claimActionLabel(action)}
+                              </button>
+                            ))}
+                          </div>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function DrawSwapPage(props: {
+  token: string;
+  data: AdminState;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const [game, setGame] = useState<GameId>("sangam");
+  const [digit, setDigit] = useState(0);
+  const selected = props.data.games.find((g) => g.game === game) ?? props.data.games[0];
+  const bettingOpen = props.data.phase === "betting" && Boolean(selected?.round);
+
+  const invalidate = () => queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+  const arm = useMutation({
+    mutationFn: () => api.setOverride({ token: props.token, game, digit }, { idempotent: true }),
+    onSuccess: (res) => {
+      props.onNotice({ text: `Swap armed: ${GAME_NAMES[res.game]} → digit ${res.digit}. Players will see only the plain result.` });
+      void invalidate();
+    },
+    onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Swap could not be armed.", error: true }),
+  });
+  const clear = useMutation({
+    mutationFn: () => api.clearOverride({ token: props.token, game }, { idempotent: true }),
+    onSuccess: (res) => {
+      props.onNotice({ text: `Swap cleared for ${GAME_NAMES[res.game]}. Auto result will apply.` });
+      void invalidate();
+    },
+    onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Swap could not be cleared.", error: true }),
+  });
+
+  return (
+    <section className="admin-page" aria-label="Draw and swap page">
+      <h1>Draw &amp; Swap</h1>
+      <p className="lead">
+        Next draw {fmtDrawTime(props.data.drawAt ?? props.data.nextDrawAt)} · {phaseLabel(props.data)}.
+        Swap controls work only inside the betting window, before the 2-minute lock.
+      </p>
+      <div className="grid two">
+        <section className="card" aria-label="Result swap controls">
+          <h2>Result swap</h2>
+          <label htmlFor="swap-game">Game</label>
+          <select id="swap-game" value={game} onChange={(e) => setGame(e.target.value as GameId)}>
+            {props.data.games.map((g) => <option key={g.game} value={g.game}>{g.name} — {g.sub}</option>)}
+          </select>
+          <label>Swap digit</label>
+          <div className="digits" role="group" aria-label="Swap digit">
+            {Array.from({ length: 10 }, (_, d) => (
+              <button
+                key={d}
+                type="button"
+                aria-pressed={digit === d}
+                onClick={() => setDigit(d)}
+                className="btn secondary"
+                style={digit === d ? { background: "#ffcf00", borderColor: "#92400e" } : undefined}
+              >
+                {d}
+              </button>
+            ))}
+          </div>
+          <div className="kv" style={{ marginTop: 12 }}>
+            <span>Projected auto</span><b>{selected?.round?.projectedAutoDigit ?? "—"}</b>
+          </div>
+          <div className="kv">
+            <span>Armed swap</span><b>{selected?.round?.overrideDigit ?? "None"}</b>
+          </div>
+          <div className="actions">
+            <button type="button" className="btn" disabled={!bettingOpen || arm.isPending} onClick={() => arm.mutate()}>
+              {arm.isPending ? "Arming…" : `Arm swap — ${selected?.name ?? ""} → ${digit}`}
+            </button>
+            <button
+              type="button"
+              className="btn danger"
+              disabled={!bettingOpen || selected?.round?.overrideDigit === null || clear.isPending}
+              onClick={() => clear.mutate()}
+            >
+              {clear.isPending ? "Clearing…" : "Clear swap"}
+            </button>
+          </div>
+          {!bettingOpen && <p className="muted small">Swap window is closed right now.</p>}
+        </section>
+
+        <section className="card" aria-label="Swap log">
+          <h2>Swap log</h2>
+          {props.data.overrideLog.length === 0 ? (
+            <div className="empty">No swaps recorded yet.</div>
+          ) : (
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Game</th><th>Round</th><th>Digit</th><th>Status</th><th>Time</th></tr></thead>
+                <tbody>
+                  {props.data.overrideLog.map((row) => {
+                    const current = props.data.games.find((g) => g.game === row.game)?.round;
+                    const status = current?.id === row.roundId && current.overrideDigit === row.digit ? "Armed" : "Recorded";
+                    return (
+                      <tr key={row.id}>
+                        <td>{GAME_NAMES[row.game]}</td><td>#{row.roundId}</td><td>{row.digit}</td><td>{status}</td><td>{fmtDateTime(row.createdAt)}</td>
+                      </tr>
+                    );
+                  })}
+                </tbody>
+              </table>
+            </div>
+          )}
+        </section>
+      </div>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="Round history">
+        <h2>Round history &amp; last results</h2>
+        {props.data.history.length === 0 ? (
+          <div className="empty">No settled rounds yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Draw</th><th>Game</th><th>Auto</th><th>Final</th><th>Pool</th><th>Payout</th><th>House</th></tr></thead>
+              <tbody>
+                {props.data.history.map((row) => (
+                  <tr key={row.id}>
+                    <td>{fmtDateTime(row.drawAt)}</td>
+                    <td>{GAME_NAMES[row.game]}</td>
+                    <td>{row.autoDigit ?? "—"}</td>
+                    <td>{row.finalDigit ?? "—"}{row.overridden ? " (swap)" : ""}</td>
+                    <td>{money(row.totalPool)}</td>
+                    <td>{money(row.payoutTotal)}</td>
+                    <td>{money(row.totalPool - row.payoutTotal)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function UsersPage(props: {
+  token: string;
+  data: AdminState;
+  search: string;
+  onSearch: (value: string) => void;
+  page: number;
+  onPage: (page: number) => void;
+  onOpenProfile: (userId: number) => void;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const search = props.search;
+  const [checked, setChecked] = useState<Set<number>>(new Set());
+  const [claimLimit, setClaimLimit] = useState("5");
+
+  const shown = props.data.users;
+  const pageCount = Math.max(1, Math.ceil(props.data.usersTotal / props.data.userPageSize));
+
+  const toggle = (userId: number) => {
+    setChecked((previous) => {
+      const next = new Set(previous);
+      if (next.has(userId)) next.delete(userId);
+      else next.add(userId);
+      return next;
+    });
+  };
+
+  const setLimit = useMutation({
+    mutationFn: () => {
+      const limit = Number(claimLimit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw new Error("Claim limit must be a whole number from 1 to 100.");
+      }
+      const userIds = [...checked];
+      if (userIds.length === 0) throw new Error("Select at least one player first.");
+      return api.setClaimLimit({ token: props.token, userIds, limit }, { idempotent: true });
+    },
+    onSuccess: (res) => {
+      props.onNotice({ text: `Claim limit set to ${res.limit} per 12 hours for ${res.updated} player${res.updated === 1 ? "" : "s"}.` });
+      void queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+    },
+    onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Claim limit could not be set.", error: true }),
+  });
+
+  return (
+    <section className="admin-page" aria-label="Users page">
+      <h1>Users</h1>
+      <p className="lead">Search players, select one or many for a claim-limit change, or tap a player to open Profile.</p>
+      <section className="card" aria-label="User search and claim limits">
+        <label htmlFor="user-search">Search by name, mobile, or UPI ID</label>
+        <input id="user-search" value={search} onChange={(e) => props.onSearch(e.target.value)} placeholder="Search all players" />
+        <div className="grid two">
+          <div>
+            <label htmlFor="bulk-claim-limit">Claim limit per 12 hours</label>
+            <input id="bulk-claim-limit" inputMode="numeric" value={claimLimit} onChange={(e) => setClaimLimit(e.target.value)} />
+          </div>
+          <div className="actions" style={{ alignItems: "end" }}>
+            <button
+              type="button"
+              className="btn secondary"
+              onClick={() => setChecked(new Set(shown.map((u) => u.id)))}
+            >
+              Select all shown
+            </button>
+            <button type="button" className="btn" disabled={setLimit.isPending} onClick={() => setLimit.mutate()}>
+              {setLimit.isPending ? "Setting…" : `Set limit (${checked.size} selected)`}
+            </button>
+          </div>
+        </div>
+      </section>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="Player list">
+        <h2>Players ({shown.length} shown of {props.data.usersTotal})</h2>
+        {shown.length === 0 ? (
+          <div className="empty">No players match this search.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead>
+                <tr><th>Select</th><th>Player</th><th>Mobile / UPI</th><th>Deposit</th><th>Winning</th><th>Claims 12h</th><th>Status</th><th>Last login</th></tr>
+              </thead>
+              <tbody>
+                {shown.map((user) => (
+                  <tr key={user.id} className="user-row" onClick={() => props.onOpenProfile(user.id)}>
+                    <td onClick={(e) => e.stopPropagation()}>
+                      <input
+                        type="checkbox"
+                        aria-label={`Select ${user.name || user.phone}`}
+                        checked={checked.has(user.id)}
+                        onChange={() => toggle(user.id)}
+                        style={{ width: "auto" }}
+                      />
+                    </td>
+                    <td><b>{user.name || "Player"}</b><div className="muted small">#{user.id}</div></td>
+                    <td>{user.phone}<div className="muted small">{user.upiId || "No UPI ID"}</div></td>
+                    <td>{money(user.depositBalance)}</td>
+                    <td>{money(user.winningBalance)}</td>
+                    <td>{user.claimsUsed12h}/{user.claimLimit}{user.claimLimitCustom ? " CUSTOM" : ""}</td>
+                    <td><span className={`status ${user.status}`}>{user.status}</span></td>
+                    <td>{fmtDateTime(user.lastLoginAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+        <div className="actions" style={{ marginTop: 12 }}>
+          <button type="button" className="btn secondary" disabled={props.page <= 1} onClick={() => props.onPage(props.page - 1)}>Previous page</button>
+          <span>Page {props.page} of {pageCount}</span>
+          <button type="button" className="btn secondary" disabled={props.page >= pageCount} onClick={() => props.onPage(props.page + 1)}>Next page</button>
+        </div>
+      </section>
+    </section>
+  );
+}
+
+function AmountEditForm(props: {
   token: string;
   userId: number;
-  onClose: () => void;
+  userLabel: string;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
 }) {
+  const queryClient = useQueryClient();
+  const [amountType, setAmountType] = useState<AmountType>("deposit");
+  const [mode, setMode] = useState<"add" | "set">("add");
+  const [amount, setAmount] = useState("");
+  const [note, setNote] = useState("");
+
+  const save = useMutation({
+    mutationFn: () => {
+      const value = Number(amount);
+      if (!Number.isInteger(value) || value < 0 || value > 50000) {
+        throw new Error("Enter a whole-number amount from ₹0 to ₹50,000.");
+      }
+      if (mode === "add" && value < 1) throw new Error("Enter at least ₹1 to add.");
+      return api.adjustBalance({
+        token: props.token,
+        userIds: [props.userId],
+        amountType,
+        mode,
+        amount: value,
+        note: note.trim(),
+      }, { idempotent: true });
+    },
+    onSuccess: (res) => {
+      const row = res.adjustments[0];
+      props.onNotice({
+        text: row
+          ? `${amountLabel(res.amountType)} ${res.mode === "add" ? "increased" : "set"} for ${props.userLabel}: ${money(row.previousAmount)} → ${money(row.newAmount)}.`
+          : "Amount saved.",
+      });
+      setAmount("");
+      setNote("");
+      void queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-user-detail"] });
+    },
+    onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Amount could not be saved.", error: true }),
+  });
+
+  return (
+    <section className="card" aria-label="Add or edit player amount">
+      <h2>Add / edit player amount</h2>
+      <label htmlFor="amount-type">Amount type</label>
+      <select id="amount-type" value={amountType} onChange={(e) => setAmountType(e.target.value as AmountType)}>
+        <option value="deposit">Deposit Amount</option>
+        <option value="winning">Winning Amount</option>
+      </select>
+      <label htmlFor="amount-action">Action</label>
+      <select id="amount-action" value={mode} onChange={(e) => setMode(e.target.value as "add" | "set")}>
+        <option value="add">Add amount</option>
+        <option value="set">Set exact amount</option>
+      </select>
+      <label htmlFor="amount-value">Amount (₹)</label>
+      <input id="amount-value" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value)} placeholder="0" />
+      <label htmlFor="amount-note">Note (optional)</label>
+      <input id="amount-note" value={note} onChange={(e) => setNote(e.target.value)} maxLength={200} />
+      <div className="actions">
+        <button type="button" className="btn" disabled={save.isPending} onClick={() => save.mutate()}>
+          {save.isPending ? "Saving…" : `Save amount for ${props.userLabel}`}
+        </button>
+      </div>
+    </section>
+  );
+}
+
+function ProfilePage(props: {
+  token: string;
+  data: AdminState;
+  selectedUserId: number | null;
+  onSelectUser: (userId: number | null) => void;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
+  const queryClient = useQueryClient();
+  const selectedId = props.selectedUserId ?? props.data.users[0]?.id ?? null;
+  const [claimLimit, setClaimLimit] = useState("5");
   const detail = useQuery({
-    queryKey: ["user-detail", props.token, props.userId],
-    queryFn: () =>
-      api.getUserDetail({ token: props.token, userId: props.userId }),
-    refetchInterval: 3000,
+    queryKey: ["admin-user-detail", props.token, selectedId],
+    queryFn: () => api.getUserDetail({ token: props.token, userId: selectedId ?? 0 }, { retries: 2 }),
+    enabled: selectedId !== null,
+    refetchInterval: (query) => adminPollMs({
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     retry: false,
   });
 
-  return (
-    <div
-      className="fixed inset-0 z-10 flex items-end justify-center bg-black/60 p-0 sm:items-center sm:p-4"
-      role="dialog"
-      aria-modal="true"
-      aria-label="User profile"
-    >
-      <div className="max-h-[90vh] w-full max-w-2xl overflow-y-auto border border-[var(--border)] bg-[var(--bg)] px-4 py-4">
-        <div className="flex items-start justify-between gap-3">
-          <h3 className="font-display text-xl font-bold">User profile</h3>
-          <button
-            type="button"
-            onClick={props.onClose}
-            aria-label="Close user profile"
-            className="border border-[var(--border)] px-3 py-1 text-sm"
-          >
-            Close
-          </button>
-        </div>
+  useEffect(() => {
+    if (detail.data) setClaimLimit(String(detail.data.user.claimLimit));
+  }, [detail.data?.user.id, detail.data?.user.claimLimit]);
 
-        {detail.isPending ? (
-          <p className="py-10 text-center text-sm text-[var(--dim)]">
-            Loading profile…
-          </p>
-        ) : detail.isError || !detail.data ? (
-          <p className="py-10 text-center text-sm text-[var(--danger)]">
-            Could not load this profile. Close and try again.
-          </p>
-        ) : (
-          <>
-            <div className="mt-3 flex flex-wrap items-center gap-2">
-              <p className="font-display text-2xl font-bold">
-                {detail.data.user.name || "—"}
-              </p>
-              <StatusBadge status={detail.data.user.status} />
-            </div>
-            <dl className="mono mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-3">
-              <DetailField label="Mobile" value={detail.data.user.phone} />
-              <DetailField
-                label="UPI ID"
-                value={detail.data.user.upiId || "—"}
-              />
-              <DetailField
-                label="Deposit Amount (never claimable)"
-                value={`₹${detail.data.user.depositBalance}`}
-              />
-              <DetailField
-                label="Winning Amount"
-                value={`₹${detail.data.user.winningBalance}`}
-              />
-              <DetailField
-                label="Signed up"
-                value={fmtDateTime(detail.data.user.createdAt)}
-              />
-              <DetailField
-                label="Last login"
-                value={
-                  detail.data.user.lastLoginAt
-                    ? fmtDateTime(detail.data.user.lastLoginAt)
-                    : "—"
-                }
-              />
-              <DetailField
-                label="Notifications received"
-                value={String(detail.data.user.notificationsReceived)}
-              />
-              <DetailField
-                label="Total bets"
-                value={`${detail.data.user.totalBets} (₹${detail.data.user.totalStaked} staked)`}
-              />
-              <DetailField
-                label="Total wins"
-                value={`${detail.data.user.totalWins} (₹${detail.data.user.totalWon} won)`}
-              />
-            </dl>
-
-            <ClaimLimitPanel
-              key={detail.data.user.id}
-              token={props.token}
-              userId={detail.data.user.id}
-              userName={detail.data.user.name || detail.data.user.phone}
-              claimLimit={detail.data.user.claimLimit}
-              claimLimitCustom={detail.data.user.claimLimitCustom}
-              claimsUsed12h={detail.data.user.claimsUsed12h}
-              claimsRemaining={detail.data.user.claimsRemaining}
-              claimableWinning={detail.data.user.claimableWinning}
-              claimLimitUpdatedAt={detail.data.user.claimLimitUpdatedAt}
-              history={detail.data.claimLimitHistory}
-              recentClaims={detail.data.recentClaims}
-            />
-
-            <BalanceAdjustPanel
-              key={`bal-${detail.data.user.id}`}
-              token={props.token}
-              userId={detail.data.user.id}
-              userName={detail.data.user.name || detail.data.user.phone}
-              depositBalance={detail.data.user.depositBalance}
-              history={detail.data.balanceAdjustHistory}
-            />
-
-            <h4 className="font-display mt-5 font-bold">Recent bets</h4>
-            {detail.data.recentBets.length === 0 ? (
-              <p className="mt-1 text-sm text-[var(--dim)]">
-                No bets placed yet.
-              </p>
-            ) : (
-              <ul className="mono mt-2 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
-                {detail.data.recentBets.map((b) => (
-                  <li
-                    key={b.id}
-                    className="flex justify-between px-3 py-1.5"
-                  >
-                    <span>
-                      Round #{b.roundId} · digit {b.digit}
-                    </span>
-                    <span>
-                      ₹{b.stake} · {fmtTime(b.createdAt)}
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            <h4 className="font-display mt-5 font-bold">Recent wallet activity</h4>
-            {detail.data.recentTxns.length === 0 ? (
-              <p className="mt-1 text-sm text-[var(--dim)]">
-                No wallet transactions yet.
-              </p>
-            ) : (
-              <ul className="mono mt-2 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
-                {detail.data.recentTxns.map((t) => (
-                  <li
-                    key={t.id}
-                    className="flex justify-between gap-2 px-3 py-1.5"
-                  >
-                    <span>
-                      {t.kind.toUpperCase()} {t.amount >= 0 ? "+" : ""}₹
-                      {t.amount}
-                      <span className="block text-xs text-[var(--dim)]">
-                        {t.note}
-                      </span>
-                    </span>
-                    <span className="text-right">
-                      ₹{t.balanceAfter}
-                      <span className="block text-xs text-[var(--dim)]">
-                        {fmtDateTime(t.createdAt)}
-                      </span>
-                    </span>
-                  </li>
-                ))}
-              </ul>
-            )}
-
-            {detail.data.recentWithdrawals.length > 0 && (
-              <>
-                <h4 className="font-display mt-5 font-bold">
-                  Recent withdrawals
-                </h4>
-                <ul className="mono mt-2 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
-                  {detail.data.recentWithdrawals.map((w) => (
-                    <li
-                      key={w.id}
-                      className="flex justify-between px-3 py-1.5"
-                    >
-                      <span>
-                        ₹{w.amount} → {w.upiId}
-                      </span>
-                      <span>{w.status.toUpperCase()}</span>
-                    </li>
-                  ))}
-                </ul>
-              </>
-            )}
-          </>
-        )}
-      </div>
-    </div>
-  );
-}
-
-type ClaimDetail = ApiResponse<typeof api, "getUserDetail">;
-
-function ClaimLimitPanel(props: {
-  token: string;
-  userId: number;
-  userName: string;
-  claimLimit: number;
-  claimLimitCustom: boolean;
-  claimsUsed12h: number;
-  claimsRemaining: number;
-  claimableWinning: number;
-  claimLimitUpdatedAt: number | null;
-  history: ClaimDetail["claimLimitHistory"];
-  recentClaims: ClaimDetail["recentClaims"];
-}) {
-  const queryClient = useQueryClient();
-  const [limitInput, setLimitInput] = useState(String(props.claimLimit));
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
-
-  const save = useMutation({
-    mutationFn: async () =>
-      await api.setClaimLimit({
-        token: props.token,
-        userIds: [props.userId],
-        limit: Number(limitInput),
-      }),
+  const saveLimit = useMutation({
+    mutationFn: () => {
+      if (selectedId === null) throw new Error("Select a player first.");
+      const limit = Number(claimLimit);
+      if (!Number.isInteger(limit) || limit < 1 || limit > 100) {
+        throw new Error("Claim limit must be a whole number from 1 to 100.");
+      }
+      return api.setClaimLimit({ token: props.token, userIds: [selectedId], limit }, { idempotent: true });
+    },
     onSuccess: (res) => {
-      setDone(
-        `Claim limit for ${props.userName} is now ${res.limit} claims in 12 hours — this is the limit enforced on their next Winning Amount claim.`,
-      );
-      setError("");
-      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
-      queryClient.invalidateQueries({ queryKey: ["user-detail"] });
+      props.onNotice({ text: `Claim limit set to ${res.limit} per 12 hours.` });
+      void queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-user-detail"] });
     },
-    onError: (e) => {
-      setError(
-        e instanceof Error ? e.message : "The claim limit could not be saved.",
-      );
-      setDone("");
-    },
+    onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Claim limit could not be set.", error: true }),
   });
 
-  return (
-    <div className="mt-5 border border-[var(--accent)] bg-[var(--surface)] px-3 py-3">
-      <h4 className="font-display font-bold">
-        Winning Amount claim limit
-      </h4>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        How many times this user can claim their Winning Amount in a
-        rolling 12 hours. Claims are allowed only while the claimable
-        Winning Amount is more than ₹150. The limit below is the one
-        actually enforced on a claim.
-      </p>
-      <dl className="mono mt-3 grid grid-cols-2 gap-2 text-sm sm:grid-cols-4">
-        <DetailField
-          label="Effective limit"
-          value={`${props.claimLimit} / 12h${props.claimLimitCustom ? " (custom)" : " (default)"}`}
-        />
-        <DetailField
-          label="Claims used (12h)"
-          value={String(props.claimsUsed12h)}
-        />
-        <DetailField
-          label="Claims remaining"
-          value={String(props.claimsRemaining)}
-        />
-        <DetailField
-          label="Claimable Winning Amount"
-          value={`₹${props.claimableWinning}`}
-        />
-      </dl>
-      <p className="mt-2 text-xs text-[var(--dim)]">
-        {props.claimLimitUpdatedAt
-          ? `Limit last changed ${fmtDateTime(props.claimLimitUpdatedAt)} · ${fmtTime(props.claimLimitUpdatedAt)}`
-          : "Limit never changed by an admin — the default of 5 applies."}
-      </p>
+  if (props.data.users.length === 0) {
+    return (
+      <section className="admin-page" aria-label="Profile page">
+        <h1>Profile</h1>
+        <div className="empty">No registered players yet.</div>
+      </section>
+    );
+  }
 
-      <form
-        className="mt-3 flex flex-wrap items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const n = Number(limitInput);
-          if (!Number.isInteger(n) || n < 1 || n > 100) {
-            setError("Enter a whole-number claim limit between 1 and 100.");
-            setDone("");
-            return;
-          }
-          save.mutate();
-        }}
-      >
-        <div>
-          <label
-            htmlFor="detail-claim-limit"
-            className="block text-xs text-[var(--dim)]"
-          >
-            New limit — claims in 12 hours
-          </label>
-          <input
-            id="detail-claim-limit"
-            name="limit"
-            type="number"
-            inputMode="numeric"
-            value={limitInput}
-            onChange={(e) => setLimitInput(e.target.value)}
-            className="mono mt-1 w-28 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={save.isPending}
-          className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
+  const user = detail.data?.user;
+  return (
+    <section className="admin-page" aria-label="Profile page">
+      <h1>Profile</h1>
+      <p className="lead">Player profile, wallet amounts, claim limit, recent bets, and wallet activity from the shared backend.</p>
+      <section className="card" aria-label="Select player profile">
+        <label htmlFor="profile-player">Player</label>
+        <select
+          id="profile-player"
+          value={selectedId ?? ""}
+          onChange={(e) => props.onSelectUser(Number(e.target.value))}
         >
-          {save.isPending ? "Saving…" : "Save claim limit"}
-        </button>
-      </form>
-      {done && (
-        <p role="status" className="mt-2 text-sm text-[var(--win)]">
-          {done}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
-          {error}
-        </p>
-      )}
+          {props.data.users.map((u) => (
+            <option key={u.id} value={u.id}>{u.name || "Player"} · {u.phone}</option>
+          ))}
+        </select>
+      </section>
 
-      {props.history.length > 0 && (
+      {detail.isPending ? (
+        <div className="empty" style={{ marginTop: 14 }}>Loading player profile…</div>
+      ) : detail.isError || !detail.data || !user ? (
+        <div className="empty" style={{ marginTop: 14 }}>Player profile could not be loaded.</div>
+      ) : (
         <>
-          <h5 className="font-display mt-4 text-sm font-bold">
-            Limit change history
-          </h5>
-          <ul className="mono mt-1 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
-            {props.history.map((h) => (
-              <li key={h.id} className="flex justify-between px-3 py-1.5">
-                <span>
-                  {h.previousLimit} → {h.newLimit} claims / 12h
-                </span>
-                <span className="text-xs text-[var(--dim)]">
-                  {fmtDateTime(h.createdAt)} · {fmtTime(h.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
+          <div className="grid two" style={{ marginTop: 14 }}>
+            <section className="card" aria-label="Player details">
+              <h2>{user.name || "Player"}</h2>
+              <div className="kv"><span>Mobile</span><b>{user.phone}</b></div>
+              <div className="kv"><span>UPI ID</span><b>{user.upiId || "—"}</b></div>
+              <div className="kv"><span>Status</span><b>{user.status}</b></div>
+              <div className="kv"><span>Deposit Amount</span><b>{money(user.depositBalance)}</b></div>
+              <div className="kv"><span>Winning Amount</span><b>{money(user.winningBalance)}</b></div>
+              <div className="kv"><span>Total balance</span><b>{money(user.balance)}</b></div>
+              <div className="kv"><span>Claim limit</span><b>{user.claimsUsed12h}/{user.claimLimit} in 12h{user.claimLimitCustom ? " · CUSTOM" : ""}</b></div>
+              <div className="kv"><span>Last login</span><b>{fmtDateTime(user.lastLoginAt)}</b></div>
+              <div className="kv"><span>Joined</span><b>{fmtDateTime(user.createdAt)}</b></div>
+              <label htmlFor="profile-claim-limit">Claim limit per 12 hours</label>
+              <input id="profile-claim-limit" inputMode="numeric" value={claimLimit} onChange={(e) => setClaimLimit(e.target.value)} />
+              <div className="actions">
+                <button type="button" className="btn secondary" disabled={saveLimit.isPending} onClick={() => saveLimit.mutate()}>
+                  {saveLimit.isPending ? "Setting…" : "Set claim limit"}
+                </button>
+              </div>
+            </section>
+            <AmountEditForm
+              token={props.token}
+              userId={user.id}
+              userLabel={user.name || user.phone}
+              onNotice={props.onNotice}
+            />
+          </div>
+
+          <div className="grid two" style={{ marginTop: 14 }}>
+            <section className="card" aria-label="Player recent bets">
+              <h2>Recent bets</h2>
+              {detail.data.recentBets.length === 0 ? <div className="empty">No bets yet.</div> : (
+                <div className="table-wrap"><table>
+                  <thead><tr><th>Game</th><th>Digit</th><th>Stake</th><th>Time</th></tr></thead>
+                  <tbody>{detail.data.recentBets.slice(0, 8).map((bet) => (
+                    <tr key={bet.id}><td>{GAME_NAMES[bet.game]}</td><td>{bet.digit}</td><td>{money(bet.stake)}</td><td>{fmtDateTime(bet.createdAt)}</td></tr>
+                  ))}</tbody>
+                </table></div>
+              )}
+            </section>
+            <section className="card" aria-label="Player wallet activity">
+              <h2>Wallet activity</h2>
+              {detail.data.recentTxns.length === 0 ? <div className="empty">No wallet activity yet.</div> : (
+                <div className="table-wrap"><table>
+                  <thead><tr><th>Type</th><th>Amount</th><th>Deposit / Winning after</th><th>Note</th></tr></thead>
+                  <tbody>{detail.data.recentTxns.slice(0, 8).map((txn) => (
+                    <tr key={txn.id}><td>{txn.kind}</td><td>{money(txn.amount)}</td><td>{money(txn.depositAfter)} / {money(txn.winningAfter)}</td><td>{txn.note}</td></tr>
+                  ))}</tbody>
+                </table></div>
+              )}
+            </section>
+          </div>
+
+          <section className="card" style={{ marginTop: 14 }} aria-label="Player amount adjustment history">
+            <h2>Amount adjustment history</h2>
+            {detail.data.balanceAdjustHistory.length === 0 ? <div className="empty">No admin amount adjustments yet.</div> : (
+              <div className="table-wrap"><table>
+                <thead><tr><th>Amount type</th><th>Action</th><th>Previous</th><th>New</th><th>Note</th><th>Time</th></tr></thead>
+                <tbody>{detail.data.balanceAdjustHistory.map((row) => (
+                  <tr key={row.id}><td>{amountLabel(row.amountType)}</td><td>{row.mode} {money(row.amount)}</td><td>{money(row.previousAmount)}</td><td>{money(row.newAmount)}</td><td>{row.note || "—"}</td><td>{fmtDateTime(row.createdAt)}</td></tr>
+                ))}</tbody>
+              </table></div>
+            )}
+          </section>
         </>
       )}
-
-      {props.recentClaims.length > 0 && (
-        <>
-          <h5 className="font-display mt-4 text-sm font-bold">
-            Recent Winning Amount claims
-          </h5>
-          <ul className="mono mt-1 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
-            {props.recentClaims.map((c) => (
-              <li key={c.id} className="flex justify-between px-3 py-1.5">
-                <span>Claimed ₹{c.amount}</span>
-                <span className="text-xs text-[var(--dim)]">
-                  {fmtDateTime(c.createdAt)} · {fmtTime(c.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
+    </section>
   );
 }
 
-// Per-user Deposit Amount add/set (admin only). Winning Amount is
-// never editable here — it only ever grows from game payouts.
-function BalanceAdjustPanel(props: {
-  token: string;
-  userId: number;
-  userName: string;
-  depositBalance: number;
-  history: ClaimDetail["balanceAdjustHistory"];
-}) {
-  const queryClient = useQueryClient();
-  const [mode, setMode] = useState<"add" | "set">("add");
-  const [amountInput, setAmountInput] = useState("500");
-  const [note, setNote] = useState("");
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
-
-  const save = useMutation({
-    mutationFn: async () =>
-      await api.adjustBalance({
-        token: props.token,
-        userIds: [props.userId],
-        mode,
-        amount: Number(amountInput),
-        note: note.trim(),
-      }),
-    onSuccess: (res) => {
-      const a = res.adjustments[0];
-      setDone(
-        a
-          ? mode === "add"
-            ? `Added ₹${res.amount} to ${props.userName}'s Deposit Amount — now ₹${a.newDeposit} (was ₹${a.previousDeposit}).`
-            : `Set ${props.userName}'s Deposit Amount to ₹${a.newDeposit} (was ₹${a.previousDeposit}).`
-          : "Saved.",
-      );
-      setError("");
-      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
-      queryClient.invalidateQueries({ queryKey: ["user-detail"] });
-    },
-    onError: (e) => {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "The balance adjustment could not be saved.",
-      );
-      setDone("");
-    },
-  });
-
-  return (
-    <div className="mt-5 border border-[var(--accent)] bg-[var(--surface)] px-3 py-3">
-      <h4 className="font-display font-bold">
-        Deposit Amount — add / set (admin only)
-      </h4>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        Current Deposit Amount:{" "}
-        <span className="mono font-bold">₹{props.depositBalance}</span>.
-        Winning Amount is never edited directly. Every edit is recorded
-        below and in the player&apos;s wallet statement, and the player is
-        notified.
-      </p>
-      <form
-        className="mt-3 flex flex-wrap items-end gap-2"
-        onSubmit={(e) => {
-          e.preventDefault();
-          const n = Number(amountInput);
-          if (
-            !Number.isInteger(n) ||
-            n < (mode === "add" ? 1 : 0) ||
-            n > 50000
-          ) {
-            setError(
-              mode === "add"
-                ? "Enter a whole-number amount between ₹1 and ₹50,000 to add."
-                : "Enter a whole-number amount between ₹0 and ₹50,000 to set.",
-            );
-            setDone("");
-            return;
-          }
-          save.mutate();
-        }}
-      >
-        <div>
-          <label
-            htmlFor="detail-adjust-mode"
-            className="block text-xs text-[var(--dim)]"
-          >
-            Action
-          </label>
-          <select
-            id="detail-adjust-mode"
-            value={mode}
-            onChange={(e) => setMode(e.target.value as "add" | "set")}
-            className="mt-1 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-          >
-            <option value="add">Add ₹ to Deposit</option>
-            <option value="set">Set Deposit to ₹</option>
-          </select>
-        </div>
-        <div>
-          <label
-            htmlFor="detail-adjust-amount"
-            className="block text-xs text-[var(--dim)]"
-          >
-            Amount ₹ (max ₹50,000)
-          </label>
-          <input
-            id="detail-adjust-amount"
-            name="amount"
-            type="number"
-            inputMode="numeric"
-            value={amountInput}
-            onChange={(e) => setAmountInput(e.target.value)}
-            className="mono mt-1 w-32 border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-          />
-        </div>
-        <div className="min-w-48 flex-1">
-          <label
-            htmlFor="detail-adjust-note"
-            className="block text-xs text-[var(--dim)]"
-          >
-            Note (optional, shown to the player)
-          </label>
-          <input
-            id="detail-adjust-note"
-            name="note"
-            value={note}
-            onChange={(e) => setNote(e.target.value)}
-            placeholder="e.g. Test credit"
-            className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-          />
-        </div>
-        <button
-          type="submit"
-          disabled={save.isPending}
-          className="bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
-        >
-          {save.isPending ? "Saving…" : "Save adjustment"}
-        </button>
-      </form>
-      {done && (
-        <p role="status" className="mt-2 text-sm text-[var(--win)]">
-          {done}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="mt-2 text-sm text-[var(--danger)]">
-          {error}
-        </p>
-      )}
-      {props.history.length > 0 && (
-        <>
-          <h5 className="font-display mt-4 text-sm font-bold">
-            Adjustment history
-          </h5>
-          <ul className="mono mt-1 divide-y divide-[var(--border)] border border-[var(--border)] text-sm">
-            {props.history.map((h) => (
-              <li key={h.id} className="flex justify-between gap-2 px-3 py-1.5">
-                <span>
-                  {h.mode === "add" ? "Added" : "Set"} ₹{h.amount} · Deposit
-                  ₹{h.previousDeposit} → ₹{h.newDeposit}
-                  {h.note ? ` · “${h.note}”` : ""}
-                </span>
-                <span className="text-xs text-[var(--dim)]">
-                  {fmtDateTime(h.createdAt)}
-                </span>
-              </li>
-            ))}
-          </ul>
-        </>
-      )}
-    </div>
-  );
-}
-
-function DetailField(props: { label: string; value: string }) {
-  return (
-    <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-2">
-      <dt className="text-xs text-[var(--dim)]">{props.label}</dt>
-      <dd className="mt-0.5 font-bold break-all">{props.value}</dd>
-    </div>
-  );
-}
-
-// Admin QR (test mode): the admin's own receive QR plus a scanner to
-// send test money to a player. An admin send has no admin wallet to
-// debit — it credits the player's Deposit Amount and is logged as an
-// admin balance adjustment, exactly like an Add from the Users section.
-function AdminQrSection(props: { token: string }) {
+function WalletQrPage(props: { token: string; data: AdminState }) {
   const queryClient = useQueryClient();
   const code = useQuery({
     queryKey: ["admin-pay-code", props.token],
-    queryFn: () => api.getAdminPayCode({ token: props.token }),
+    queryFn: () => api.getAdminPayCode({ token: props.token }, { retries: 2 }),
     refetchInterval: 30000,
+    retry: false,
   });
   return (
-    <>
-      <QrPanel
-        payString={code.data?.payString ?? null}
-        identifier={code.data?.identifier ?? ""}
-        sendFromNote=", credited to the player's Deposit Amount (no admin wallet is debited)"
-        sendFn={async (args) => {
-          const res = await api.adminQrSend({ token: props.token, ...args });
-          return {
-            recipientName: res.recipientName,
-            recipientPhone: res.recipientPhone,
-            amount: res.amount,
-            ref: res.ref,
-          };
-        }}
-        onSent={() =>
-          queryClient.invalidateQueries({ queryKey: ["admin-state"] })
-        }
-      />
-      {code.data && !code.data.hasPlayerAccount && (
-        <p className="mt-2 text-sm text-[var(--danger)]">
-          The admin number has no player wallet yet, so this receive code
-          cannot take money until the admin number has opened the Player
-          Side once (that creates its player account).
-        </p>
-      )}
-    </>
+    <section className="admin-page" aria-label="Wallet and QR page">
+      <h1>Wallet &amp; QR</h1>
+      <p className="lead">
+        Admin QR receive, camera scan, manual pay-string entry, and admin QR send.
+        A send credits the player&apos;s Deposit Amount in the shared wallet.
+      </p>
+      <div className="grid two">
+        <section className="card" aria-label="Wallet totals">
+          <h2>Wallet totals</h2>
+          <div className="kv"><span>Deposit Amount held</span><b>{money(props.data.totals.depositHeld)}</b></div>
+          <div className="kv"><span>Winning Amount held</span><b>{money(props.data.totals.winningHeld)}</b></div>
+          <div className="kv"><span>Total game money held</span><b>{money(props.data.totals.walletTotal)}</b></div>
+          <div className="kv"><span>Pending claims</span><b>{props.data.totals.pendingWithdrawals} · {money(props.data.totals.pendingWithdrawalAmount)}</b></div>
+          {code.data && !code.data.hasPlayerAccount && (
+            <p className="muted small">
+              The admin number has no player wallet yet, so the receive code cannot take money until
+              the admin number opens the Player Side once.
+            </p>
+          )}
+          {code.isError && <p className="muted small">Admin QR code could not be loaded.</p>}
+        </section>
+        <section className="card" aria-label="Admin QR controls">
+          <h2>Admin QR</h2>
+          <QrPanel
+            payString={code.data?.payString ?? null}
+            identifier={code.data?.identifier ?? ""}
+            sendFromNote=", credited to the player's Deposit Amount"
+            sendFn={async (args) => {
+              const res = await api.adminQrSend({ token: props.token, ...args }, { idempotent: true });
+              return {
+                recipientName: res.recipientName,
+                recipientPhone: res.recipientPhone,
+                amount: res.amount,
+                ref: res.ref,
+              };
+            }}
+            onSent={() => void queryClient.invalidateQueries({ queryKey: ["admin-state"] })}
+          />
+        </section>
+      </div>
+
+      <section className="card" style={{ marginTop: 14 }} aria-label="All player wallet activity">
+        <h2>Wallet activity — all players</h2>
+        {props.data.recentWalletTxns.length === 0 ? (
+          <div className="empty">No wallet activity yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Player</th><th>Type</th><th>Amount</th><th>Deposit / Winning after</th><th>Note</th><th>Time</th></tr></thead>
+              <tbody>
+                {props.data.recentWalletTxns.map((txn) => (
+                  <tr key={txn.id}>
+                    <td>{txn.name || txn.phone || `#${txn.userId}`}</td>
+                    <td>{txn.kind}</td>
+                    <td>{money(txn.amount)}</td>
+                    <td>{money(txn.depositAfter)} / {money(txn.winningAfter)}</td>
+                    <td>{txn.note}</td>
+                    <td>{fmtDateTime(txn.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
   );
 }
 
-function BroadcastPanel(props: { token: string; data: AdminState }) {
+function BroadcastPage(props: {
+  token: string;
+  data: AdminState;
+  onNotice: (notice: { text: string; error?: boolean } | null) => void;
+}) {
   const queryClient = useQueryClient();
+  const [title, setTitle] = useState("");
   const [message, setMessage] = useState("");
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
+  const [audience, setAudience] = useState<Audience>("all");
 
   const send = useMutation({
-    mutationFn: async () =>
-      await api.sendBroadcast({ token: props.token, message }),
+    mutationFn: () => {
+      if (!title.trim()) throw new Error("Write a broadcast title first.");
+      if (!message.trim()) throw new Error("Write a broadcast message first.");
+      return api.sendBroadcast({
+        token: props.token,
+        title: title.trim(),
+        message: message.trim(),
+        audience,
+      }, { idempotent: true, timeoutMs: 60_000 });
+    },
     onSuccess: (res) => {
-      setDone(
-        `Notification sent to all ${res.recipients} registered user${res.recipients === 1 ? "" : "s"}. It will appear in their Notifications section.`,
-      );
-      setError("");
+      props.onNotice({
+        text: `Broadcast sent to ${res.recipients} player${res.recipients === 1 ? "" : "s"} (${audienceLabel(res.audience)}).`,
+      });
+      setTitle("");
       setMessage("");
-      queryClient.invalidateQueries({ queryKey: ["admin-state"] });
+      void queryClient.invalidateQueries({ queryKey: ["admin-state"] });
     },
-    onError: (e) => {
-      setError(
-        e instanceof Error ? e.message : "The notification could not be sent.",
-      );
-      setDone("");
-    },
+    onError: (error) => props.onNotice({ text: error instanceof Error ? error.message : "Broadcast could not be sent.", error: true }),
   });
 
   return (
-    <section
-      aria-label="Broadcast notification"
-      className="mt-8 border border-[var(--accent)] bg-[var(--surface)] px-4 py-4"
-    >
-      <h2 className="font-display text-lg font-bold">
-        Send notification to all users
-      </h2>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        Write a message and send it to every registered user at once. It
-        appears in each player's Notifications section. Test mode: in-app
-        only, no SMS.
+    <section className="admin-page" aria-label="Broadcast page">
+      <h1>Broadcast</h1>
+      <p className="lead">
+        Send an in-app notification to all players, logged-in players active in the last
+        5 minutes, or players with a Winning Amount above ₹0.
       </p>
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!message.trim()) {
-            setError("Write a message first.");
-            setDone("");
-            return;
-          }
-          send.mutate();
-        }}
-      >
-        <label
-          htmlFor="broadcast-message"
-          className="mt-3 block text-sm text-[var(--dim)]"
-        >
-          Message for all users
-        </label>
-        <textarea
-          id="broadcast-message"
-          name="message"
-          value={message}
-          onChange={(e) => setMessage(e.target.value)}
-          rows={3}
-          placeholder="e.g. New rounds are live — good luck!"
-          className="mt-1 w-full border border-[var(--border)] bg-[var(--bg)] px-3 py-2"
-        />
-        <button
-          type="submit"
-          disabled={send.isPending}
-          className="mt-3 w-full bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50 sm:w-auto"
-        >
-          {send.isPending
-            ? "Sending…"
-            : `Send to all users (${props.data.users.length})`}
-        </button>
-      </form>
-      {done && (
-        <p role="status" className="mt-3 text-sm text-[var(--win)]">
-          {done}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-          {error}
-        </p>
-      )}
-
-      <h3 className="font-display mt-5 font-bold">Sent history</h3>
-      {props.data.broadcasts.length === 0 ? (
-        <p className="mt-1 text-sm text-[var(--dim)]">
-          No broadcasts sent yet. Every notification you send to all users
-          is recorded here.
-        </p>
-      ) : (
-        <ul className="mt-2 divide-y divide-[var(--border)] border border-[var(--border)]">
-          {props.data.broadcasts.map((b) => (
-            <li key={b.id} className="px-3 py-2 text-sm">
-              {b.message}
-              <span className="block text-xs text-[var(--dim)]">
-                Sent to {b.recipientCount} user
-                {b.recipientCount === 1 ? "" : "s"} · {fmtDateTime(b.createdAt)}{" "}
-                · {fmtTime(b.createdAt)}
-              </span>
-            </li>
-          ))}
-        </ul>
-      )}
-    </section>
-  );
-}
-
-function LiveStatisticsSection(props: { data: AdminState }) {
-  const s = props.data.stats;
-  const maxCurrent = Math.max(1, ...s.currentDigitCounts);
-  const maxLast100 = Math.max(1, ...s.last100DigitCounts);
-  const maxWin100 = Math.max(1, ...s.last100WinningDigitCounts);
-
-  return (
-    <section aria-label="Live statistics" className="mt-8 border border-[var(--border)] bg-[var(--surface)] px-4 py-4">
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <h2 className="font-display text-lg font-bold">Live Statistics</h2>
-        <span className="flex items-center gap-1.5 text-xs font-bold text-[var(--win)]">
-          <span className="inline-block h-2 w-2 animate-pulse rounded-full bg-[var(--win)]" aria-hidden="true" />
-          LIVE · updates every second
-        </span>
-      </div>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        All-time totals plus who is on the site right now. Per-digit counts show the current round and the last 100 rounds together.
-      </p>
-
-      <div className="mono mt-4 grid grid-cols-2 gap-2 sm:grid-cols-4">
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold">{s.totalRoundsPlayed}</p>
-          <p className="text-xs text-[var(--dim)]">total rounds played</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold">{s.totalEntries}</p>
-          <p className="text-xs text-[var(--dim)]">total entries / bets</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold">₹{s.totalStaked}</p>
-          <p className="text-xs text-[var(--dim)]">total amount staked</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold text-[var(--win)]">₹{s.totalPaidOut}</p>
-          <p className="text-xs text-[var(--dim)]">total paid out in winnings</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold">{s.onlineNow}</p>
-          <p className="text-xs text-[var(--dim)]">total players online now</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold text-[var(--win)]">{s.playingNow}</p>
-          <p className="text-xs text-[var(--dim)]">total playing now</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold text-[var(--accent)]">{s.watchingNow}</p>
-          <p className="text-xs text-[var(--dim)]">total watching now</p>
-        </div>
-        <div className="border border-[var(--border)] bg-[var(--bg)] px-3 py-3">
-          <p className="text-2xl font-bold">{s.registeredUsers}</p>
-          <p className="text-xs text-[var(--dim)]">total registered users</p>
-        </div>
-      </div>
-
-      <h3 className="font-display mt-5 font-bold">Per-digit counts — current draw {props.data.drawId ?? "—"}</h3>
-      <div className="mt-2 grid grid-cols-5 gap-2 lg:grid-cols-10">
-        {s.currentDigitCounts.map((count, d) => (
-          <div key={d} className="border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-center">
-            <p className="font-display text-xl font-bold">{d}</p>
-            <div className="mx-auto mt-1.5 h-1.5 w-full bg-[var(--surface-2)]">
-              <div className="h-full bg-[var(--accent)]" style={{ width: `${(count / maxCurrent) * 100}%` }} />
-            </div>
-            <p className="mono mt-1.5 text-base font-bold">{count}</p>
-            <p className="text-[11px] text-[var(--dim)]">entries</p>
-          </div>
-        ))}
-      </div>
-
-      <h3 className="font-display mt-5 font-bold">Per-digit counts — last 100 rounds (entries)</h3>
-      <p className="text-xs text-[var(--dim)]">Total entries per digit across the last {Math.min(100, s.totalRoundsPlayed)} settled rounds.</p>
-      <div className="mt-2 grid grid-cols-5 gap-2 lg:grid-cols-10">
-        {s.last100DigitCounts.map((count, d) => (
-          <div key={d} className="border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-center">
-            <p className="font-display text-xl font-bold">{d}</p>
-            <div className="mx-auto mt-1.5 h-1.5 w-full bg-[var(--surface-2)]">
-              <div className="h-full bg-[var(--win)]" style={{ width: `${(count / maxLast100) * 100}%` }} />
-            </div>
-            <p className="mono mt-1.5 text-base font-bold">{count}</p>
-            <p className="text-[11px] text-[var(--dim)]">entries</p>
-          </div>
-        ))}
-      </div>
-
-      <h3 className="font-display mt-5 font-bold">Winning digit — last 100 rounds</h3>
-      <p className="text-xs text-[var(--dim)]">How many times each digit was the winning digit in the last 100 results.</p>
-      <div className="mt-2 grid grid-cols-5 gap-2 lg:grid-cols-10">
-        {s.last100WinningDigitCounts.map((count, d) => (
-          <div key={d} className="border border-[var(--border)] bg-[var(--bg)] px-2 py-2 text-center">
-            <p className="font-display text-xl font-bold">{d}</p>
-            <div className="mx-auto mt-1.5 h-1.5 w-full bg-[var(--surface-2)]">
-              <div className="h-full bg-[var(--accent)]" style={{ width: `${(count / maxWin100) * 100}%` }} />
-            </div>
-            <p className="mono mt-1.5 text-base font-bold">{count}×</p>
-            <p className="text-[11px] text-[var(--dim)]">wins</p>
-          </div>
-        ))}
-      </div>
-    </section>
-  );
-}
-
-function AdminLastResultsSection(props: { data: AdminState }) {
-  const results = props.data.lastResults;
-  return (
-    <section aria-label="Last results" className="mt-8">
-      <div className="flex flex-wrap items-end justify-between gap-2">
-        <div>
-          <h2 className="font-display text-lg font-bold">Last Results</h2>
-          <p className="mt-1 text-sm text-[var(--dim)]">
-            Keeps exactly the last 100 results, newest first. When result 101 arrives, the oldest is erased one by one — this list never holds more than 100.
-          </p>
-        </div>
-        <span className="mono border border-[var(--border)] bg-[var(--surface)] px-2 py-1 text-xs font-bold">
-          {results.length} / 100 results
-        </span>
-      </div>
-
-      {results.length === 0 ? (
-        <p className="mt-3 text-sm text-[var(--dim)]">
-          No results yet — the first result lands at the next 30-minute draw (09:00 AM – 09:00 PM IST).
-        </p>
-      ) : (
-        <div className="mt-3 overflow-x-auto border border-[var(--border)]">
-          <table className="w-full min-w-[720px] text-left text-sm">
-            <thead className="bg-[var(--surface)] text-[var(--dim)]">
-              <tr>
-                <th className="px-3 py-2 font-medium">Game</th>
-                <th className="px-3 py-2 font-medium">Draw</th>
-                <th className="px-3 py-2 font-medium">Winning digit</th>
-                <th className="px-3 py-2 text-right font-medium">Entries</th>
-                <th className="px-3 py-2 text-right font-medium">Pool</th>
-                <th className="px-3 py-2 text-right font-medium">Winners</th>
-                <th className="px-3 py-2 text-right font-medium">Payout</th>
-                <th className="px-3 py-2 font-medium">Time</th>
-              </tr>
-            </thead>
-            <tbody>
-              {results.map((r) => (
-                <tr key={r.id} className="border-t border-[var(--border)]">
-                  <td className="px-3 py-2 font-bold">{GAME_NAMES[r.game] ?? r.game}</td>
-                  <td className="mono px-3 py-2 font-bold">#{r.id}</td>
-                  <td className="px-3 py-2">
-                    <span className="font-display inline-flex h-9 w-9 items-center justify-center border border-[var(--win)] bg-[var(--surface)] text-xl font-bold text-[var(--win)]">
-                      {r.winningDigit ?? "—"}
-                    </span>
-                  </td>
-                  <td className="mono px-3 py-2 text-right">{r.totalEntries}</td>
-                  <td className="mono px-3 py-2 text-right">₹{r.totalPool}</td>
-                  <td className="mono px-3 py-2 text-right">{r.winnersCount}</td>
-                  <td className="mono px-3 py-2 text-right font-bold">₹{r.payoutTotal}</td>
-                  <td className="px-3 py-2 text-xs whitespace-nowrap">
-                    {r.settledAt ? `${fmtDateTime(r.settledAt)} · ${fmtTime(r.settledAt)}` : "—"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        </div>
-      )}
-      {results.length >= 100 && (
-        <p className="mt-2 text-xs text-[var(--dim)]">
-          Showing the newest 100 results. Older results have been erased one by one as new results arrived.
-        </p>
-      )}
-    </section>
-  );
-}
-
-function Total(props: { label: string; value: string }) {
-  return (
-    <div className="border border-[var(--border)] bg-[var(--surface)] px-3 py-3">
-      <p className="text-xl font-bold">{props.value}</p>
-      <p className="text-xs text-[var(--dim)]">{props.label}</p>
-    </div>
-  );
-}
-
-function LastResult(props: { row: HistoryRow }) {
-  const r = props.row;
-  return (
-    <section
-      aria-label="Last result"
-      className="mt-6 border border-[var(--win)] bg-[var(--surface)] px-4 py-4"
-    >
-      <div className="flex flex-wrap items-center justify-between gap-2">
-        <p className="text-sm text-[var(--dim)]">
-          Last result — round #{r.id}
-        </p>
-        {r.overridden ? (
-          <span className="bg-[var(--accent)] px-2 py-0.5 text-xs font-bold text-[var(--accent-text)]">
-            ADMIN SWAP
-          </span>
-        ) : (
-          <span className="bg-[var(--surface-2)] px-2 py-0.5 text-xs font-bold text-[var(--dim)]">
-            AUTO RESULT
-          </span>
-        )}
-      </div>
-      <p className="mt-2 text-lg">
-        Winning digit{" "}
-        <span className="font-display text-4xl font-bold text-[var(--win)]">
-          {r.finalDigit ?? "—"}
-        </span>
-        {r.overridden && (
-          <span className="ml-3 text-sm text-[var(--dim)]">
-            auto result was {r.autoDigit ?? "—"}
-          </span>
-        )}
-      </p>
-      <p className="mono mt-1 text-sm text-[var(--dim)]">
-        {r.totalEntries} entries · pool ₹{r.totalPool} · paid out ₹
-        {r.payoutTotal}
-      </p>
-    </section>
-  );
-}
-
-function HistoryItem(props: { row: HistoryRow }) {
-  const r = props.row;
-  const [open, setOpen] = useState(false);
-  return (
-    <li className="px-3 py-2">
-      <button
-        type="button"
-        aria-expanded={open}
-        aria-label={`Round ${r.id} details`}
-        onClick={() => setOpen((v) => !v)}
-        className="flex w-full flex-wrap items-center justify-between gap-2 text-left text-sm"
-      >
-        <span>
-          Round #{r.id} — winner{" "}
-          <span className="font-display text-lg font-bold">{r.finalDigit ?? "—"}</span>
-          {r.overridden && (
-            <span className="ml-2 bg-[var(--accent)] px-1.5 py-0.5 text-xs font-bold text-[var(--accent-text)]">
-              SWAP (auto {r.autoDigit ?? "—"})
-            </span>
-          )}
-        </span>
-        <span className="mono text-xs text-[var(--dim)]">
-          {r.totalEntries} entries · pool ₹{r.totalPool} · paid ₹{r.payoutTotal}
-          {r.settledAt ? ` · ${fmtTime(r.settledAt)}` : ""}
-        </span>
-      </button>
-      {open && (
-        <div className="mono mt-2 grid grid-cols-5 gap-1 text-center text-xs sm:grid-cols-10">
-          {r.counts.map((c, d) => (
-            <div
-              key={d}
-              className={`border px-1 py-1.5 ${
-                d === r.finalDigit
-                  ? "border-[var(--win)] font-bold"
-                  : "border-[var(--border)] text-[var(--dim)]"
-              }`}
-            >
-              <span className="block text-sm">{d}</span>
-              {c} entries
-            </div>
-          ))}
-        </div>
-      )}
-    </li>
-  );
-}
-
-function SwapPanel(props: {
-  token: string;
-  game: "sangam" | "chetak" | "super";
-  gameName: string;
-  roundId: number;
-  bettingOpen: boolean;
-  secondsLeft: number;
-  armedDigit: number | null;
-}) {
-  const queryClient = useQueryClient();
-  const [digit, setDigit] = useState(0);
-  const [error, setError] = useState("");
-  const [done, setDone] = useState("");
-
-  const invalidate = () =>
-    queryClient.invalidateQueries({ queryKey: ["admin-state"] });
-
-  const swap = useMutation({
-    mutationFn: async () =>
-      await api.setOverride({ token: props.token, game: props.game, digit }),
-    onSuccess: (res) => {
-      setDone(
-        `Swap armed for ${props.gameName} draw #${res.roundId}: the result will be digit ${res.digit}. Recorded in the swap log below.`,
-      );
-      setError("");
-      invalidate();
-    },
-    onError: (e) => {
-      setError(
-        e instanceof Error
-          ? e.message
-          : "The swap could not be saved. Try again inside the betting window.",
-      );
-      setDone("");
-    },
-  });
-
-  const clear = useMutation({
-    mutationFn: async () => await api.clearOverride({ token: props.token, game: props.game }),
-    onSuccess: (res) => {
-      setDone(
-        `Swap removed from ${props.gameName} draw #${res.roundId} — the auto result will apply.`,
-      );
-      setError("");
-      invalidate();
-    },
-    onError: (e) => {
-      setError(e instanceof Error ? e.message : "Could not remove the swap.");
-      setDone("");
-    },
-  });
-
-  return (
-    <section
-      aria-label="Result swap panel"
-      className="mt-6 border border-[var(--accent)] bg-[var(--surface)] px-4 py-4"
-    >
-      <h2 className="font-display text-lg font-bold">Result swap — {props.gameName}</h2>
-      <p className="mt-1 text-sm text-[var(--dim)]">
-        Swap this game's result to any digit — only inside the betting
-        window, up to 2 minutes before the draw
-        {props.bettingOpen
-          ? ` (${props.secondsLeft}s left)`
-          : " (window closed right now)"}
-        . If no swap is entered, the auto logic applies: the least-selected
-        digit by entry count wins and pays 2× the stake per winning entry.
-      </p>
-      <p className="mono mt-2 text-sm">
-        Draw #{props.roundId} ·{" "}
-        {props.armedDigit !== null
-          ? `swap armed → digit ${props.armedDigit}`
-          : "no swap armed — auto logic will apply"}
-      </p>
-
-      <form
-        onSubmit={(e) => {
-          e.preventDefault();
-          if (!props.bettingOpen) {
-            setError(
-              "Betting window is closed — swaps are only allowed inside the betting window, up to 2 minutes before the draw. Wait for the next draw.",
-            );
-            setDone("");
-            return;
-          }
-          swap.mutate();
-        }}
-      >
-        <p className="mt-3 text-sm text-[var(--dim)]">Swap result to digit</p>
-        <div className="mt-1 grid grid-cols-5 gap-1 sm:grid-cols-10">
-          {Array.from({ length: 10 }, (_, d) => (
-            <button
-              key={d}
-              type="button"
-              aria-label={`Swap result to digit ${d}`}
-              aria-pressed={digit === d}
-              onClick={() => setDigit(d)}
-              className={`font-display border py-2 text-xl font-bold ${
-                digit === d
-                  ? "border-[var(--accent)] bg-[var(--accent)] text-[var(--accent-text)]"
-                  : "border-[var(--border)]"
-              }`}
-            >
-              {d}
+      <div className="grid two">
+        <section className="card" aria-label="Send broadcast">
+          <h2>Send broadcast</h2>
+          <label htmlFor="broadcast-title">Title</label>
+          <input id="broadcast-title" value={title} onChange={(e) => setTitle(e.target.value)} maxLength={120} placeholder="Broadcast title" />
+          <label htmlFor="broadcast-message">Message</label>
+          <textarea id="broadcast-message" value={message} onChange={(e) => setMessage(e.target.value)} maxLength={500} rows={5} placeholder="Broadcast message" />
+          <label htmlFor="broadcast-audience">Audience</label>
+          <select id="broadcast-audience" value={audience} onChange={(e) => setAudience(e.target.value as Audience)}>
+            <option value="all">All players</option>
+            <option value="logged_in">Logged-in players</option>
+            <option value="winning">Players with Winning Amount</option>
+          </select>
+          <div className="actions">
+            <button type="button" className="btn" disabled={send.isPending} onClick={() => send.mutate()}>
+              {send.isPending ? "Sending…" : "Send broadcast"}
             </button>
-          ))}
-        </div>
-        <div className="mt-3 flex flex-wrap gap-2">
-          <button
-            type="submit"
-            disabled={swap.isPending || !props.bettingOpen}
-            className="flex-1 bg-[var(--accent)] px-3 py-2 font-bold text-[var(--accent-text)] disabled:opacity-50"
-          >
-            {swap.isPending
-              ? "Arming swap…"
-              : `Arm swap → digit ${digit} for round #${props.roundId}`}
-          </button>
-          {props.armedDigit !== null && (
-            <button
-              type="button"
-              disabled={clear.isPending || !props.bettingOpen}
-              onClick={() => clear.mutate()}
-              className="border border-[var(--border)] px-3 py-2 font-bold disabled:opacity-50"
-            >
-              {clear.isPending ? "Removing…" : "Remove swap"}
-            </button>
-          )}
-        </div>
-        {!props.bettingOpen && (
-          <p className="mt-2 text-xs text-[var(--dim)]">
-            The panel unlocks again when the next round's betting window
-            opens.
-          </p>
-        )}
-      </form>
-      {done && (
-        <p role="status" className="mt-3 text-sm text-[var(--win)]">
-          {done}
-        </p>
-      )}
-      {error && (
-        <p role="alert" className="mt-3 text-sm text-[var(--danger)]">
-          {error}
-        </p>
-      )}
-    </section>
-  );
-}
+          </div>
+        </section>
 
-// Full-day result chart (admin): Draw Time × the three games, latest
-// highlighted. Groups the last-100 results by their 30-minute IST draw
-// slot (settledAt falls just after the draw time).
-function AdminChartModal(props: {
-  results: AdminState["lastResults"];
-  onClose: () => void;
-}) {
-  const games: ("sangam" | "chetak" | "super")[] = ["sangam", "chetak", "super"];
-  const slotKey = (ms: number) => {
-    const parts = new Intl.DateTimeFormat("en-IN", {
-      timeZone: "Asia/Kolkata",
-      year: "numeric",
-      month: "2-digit",
-      day: "2-digit",
-      hour: "numeric",
-      minute: "numeric",
-      hour12: false,
-    }).formatToParts(new Date(ms));
-    const get = (t: string) => Number(parts.find((x) => x.type === t)?.value ?? 0);
-    const mins = (get("hour") % 24) * 60 + get("minute");
-    const slot = Math.floor(mins / 30) * 30;
-    return `${get("year")}-${get("month")}-${get("day")} ${slot}`;
-  };
-  const slotLabel = (key: string) => {
-    const slot = Number(key.split(" ")[1]);
-    const h = Math.floor(slot / 60);
-    const m = slot % 60;
-    const ap = h >= 12 ? "PM" : "AM";
-    const hh = h % 12 === 0 ? 12 : h % 12;
-    return `${hh}:${String(m).padStart(2, "0")} ${ap}`;
-  };
-  const bySlot = new Map<string, AdminState["lastResults"]>();
-  for (const r of props.results) {
-    if (!r.settledAt) continue;
-    const k = slotKey(r.settledAt);
-    const list = bySlot.get(k) ?? [];
-    list.push(r);
-    bySlot.set(k, list);
-  }
-  const rows = [...bySlot.entries()].sort((a, b) => (a[0] < b[0] ? 1 : -1));
-  return (
-    <div className="modal-veil open" role="dialog" aria-modal="true" aria-label="Result chart">
-      <div className="modal">
-        <header>
-          <span>RESULT CHART — TODAY</span>
-          <button type="button" aria-label="Close" onClick={props.onClose}>
-            &times;
-          </button>
-        </header>
-        <div className="mbody">
-          {rows.length === 0 ? (
-            <p style={{ margin: 0 }}>
-              No draws declared yet today — first draw is <b>9:00 AM</b>{" "}
-              (betting opens 8:33 AM). The chart fills in as each of
-              today&apos;s 25 draws declares.
-            </p>
+        <section className="card" aria-label="Broadcast history">
+          <h2>Sent broadcasts</h2>
+          {props.data.broadcasts.length === 0 ? (
+            <div className="empty">No broadcasts sent yet.</div>
           ) : (
-            <>
-              <table className="chart-table">
-                <thead>
-                  <tr>
-                    <th>Draw Time</th>
-                    <th>7 SANGAM</th>
-                    <th>7 CHETAK</th>
-                    <th>7 SUPER</th>
-                  </tr>
-                </thead>
+            <div className="table-wrap">
+              <table>
+                <thead><tr><th>Title / message</th><th>Audience</th><th>Recipients</th><th>Time</th></tr></thead>
                 <tbody>
-                  {rows.map(([key, rs], i) => (
-                    <tr key={key} className={i === 0 ? "latest" : undefined}>
-                      <td>{slotLabel(key)}</td>
-                      {games.map((g) => (
-                        <td key={g}>
-                          {rs.find((r) => r.game === g)?.winningDigit ?? "—"}
-                        </td>
-                      ))}
+                  {props.data.broadcasts.map((row) => (
+                    <tr key={row.id}>
+                      <td><b>{row.title}</b><div className="muted small">{row.message}</div></td>
+                      <td>{audienceLabel(row.audience)}</td>
+                      <td>{row.recipientCount}</td>
+                      <td>{fmtDateTime(row.createdAt)}</td>
                     </tr>
                   ))}
                 </tbody>
               </table>
-              <p style={{ margin: "10px 0 0", fontSize: 13, color: "#64748b" }}>
-                Today&apos;s draws only — 30-minute slots, 9:00 AM to 9:00 PM
-                (25 draws). Latest declared draw is highlighted.
-              </p>
-            </>
+            </div>
           )}
-          <button type="button" onClick={props.onClose} className="btn-modal">
-            Close
-          </button>
-        </div>
+        </section>
       </div>
-    </div>
+    </section>
+  );
+}
+
+function StatsPage(props: { data: AdminState }) {
+  const { data } = props;
+  const currentEntries = data.games.reduce((sum, g) => sum + (g.round?.totalEntries ?? 0), 0);
+  const currentPool = data.games.reduce((sum, g) => sum + (g.round?.totalPool ?? 0), 0);
+  const armedSwaps = data.games.filter((g) => g.round?.overrideDigit !== null && g.round?.overrideDigit !== undefined).length;
+  const maxDigit = Math.max(1, ...data.stats.currentDigitCounts);
+  return (
+    <section className="admin-page" aria-label="Stats page">
+      <h1>Stats</h1>
+      <p className="lead">Live statistics, digit frequency, and recent player bets from the shared backend.</p>
+      <div className="grid four">
+        <div className="card"><div className="label">Players</div><div className="stat">{data.stats.registeredUsers}</div></div>
+        <div className="card"><div className="label">Current entries</div><div className="stat">{currentEntries}</div><div className="muted">{money(currentPool)} pool</div></div>
+        <div className="card"><div className="label">Finished draws today</div><div className="stat">{data.totals.finishedDrawsToday}</div></div>
+        <div className="card"><div className="label">Armed swaps</div><div className="stat">{armedSwaps}</div></div>
+      </div>
+      <div className="grid two" style={{ marginTop: 14 }}>
+        <section className="card" aria-label="Live statistics">
+          <h2>Live statistics</h2>
+          <div className="kv"><span>Online now</span><b>{data.stats.onlineNow}</b></div>
+          <div className="kv"><span>Playing now</span><b>{data.stats.playingNow}</b></div>
+          <div className="kv"><span>Watching now</span><b>{data.stats.watchingNow}</b></div>
+          <div className="kv"><span>Deposit held</span><b>{money(data.totals.depositHeld)}</b></div>
+          <div className="kv"><span>Winning held</span><b>{money(data.totals.winningHeld)}</b></div>
+          <div className="kv"><span>Today pool</span><b>{money(data.totals.todayPool)}</b></div>
+          <div className="kv"><span>Today payout</span><b>{money(data.totals.todayPayout)}</b></div>
+          <div className="kv"><span>Today house</span><b>{money(data.totals.todayHouse)}</b></div>
+          <div className="kv"><span>Last results</span><b>{data.games.map((g) => `${g.name} ${lastResultFor(data, g.game) ?? "—"}`).join(" · ")}</b></div>
+        </section>
+        <section className="card" aria-label="Current digit frequency">
+          <h2>Result digit frequency — current entries</h2>
+          {data.stats.currentDigitCounts.map((count, digit) => (
+            <div className="bar-row" key={digit}>
+              <b>{digit}</b>
+              <div className="bar"><span style={{ width: `${(count / maxDigit) * 100}%` }} /></div>
+              <span>{count}</span>
+            </div>
+          ))}
+        </section>
+      </div>
+      <section className="card" style={{ marginTop: 14 }} aria-label="Recent bets">
+        <h2>Recent bets</h2>
+        {data.recentBets.length === 0 ? (
+          <div className="empty">No player bets yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Player</th><th>Game</th><th>Digit</th><th>Stake</th><th>Status</th><th>Time</th></tr></thead>
+              <tbody>
+                {data.recentBets.map((bet) => (
+                  <tr key={bet.id}>
+                    <td>{bet.name || bet.phone || `#${bet.userId}`}</td>
+                    <td>{GAME_NAMES[bet.game]}</td>
+                    <td>{bet.digit}</td>
+                    <td>{money(bet.stake)}</td>
+                    <td>{bet.roundStatus}{bet.finalDigit !== null ? ` · result ${bet.finalDigit}` : ""}</td>
+                    <td>{fmtDateTime(bet.createdAt)}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function ResultChartPage(props: { data: AdminState }) {
+  const rows = useMemo(() => {
+    const byDraw = new Map<number, AdminState["lastResults"]>();
+    for (const result of props.data.lastResults) {
+      const list = byDraw.get(result.drawAt) ?? [];
+      list.push(result);
+      byDraw.set(result.drawAt, list);
+    }
+    return [...byDraw.entries()].sort((a, b) => b[0] - a[0]);
+  }, [props.data.lastResults]);
+
+  return (
+    <section className="admin-page" aria-label="Result chart page">
+      <h1>Result Chart</h1>
+      <p className="lead">Declared results from stored rounds. Draws run every 30 minutes, 9:00 AM–9:00 PM IST; betting locks 2 minutes before each draw.</p>
+      <section className="card" aria-label="Declared result chart">
+        {rows.length === 0 ? (
+          <div className="empty">No declared draws yet.</div>
+        ) : (
+          <div className="table-wrap">
+            <table>
+              <thead><tr><th>Draw</th><th>7 SANGAM</th><th>7 CHETAK</th><th>7 SUPER</th></tr></thead>
+              <tbody>
+                {rows.map(([drawAt, results]) => (
+                  <tr key={drawAt}>
+                    <td>{fmtDateTime(drawAt)}</td>
+                    {(["sangam", "chetak", "super"] as GameId[]).map((game) => (
+                      <td key={game}>{results.find((r) => r.game === game)?.winningDigit ?? "—"}</td>
+                    ))}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
+        )}
+      </section>
+    </section>
+  );
+}
+
+function AboutPage() {
+  return (
+    <section className="admin-page" aria-label="About page">
+      <h1>About</h1>
+      <p className="lead">Ending World admin panel for managing the player site through the shared backend.</p>
+      <div className="grid two">
+        <section className="card" aria-label="About the game">
+          <h2>About the game</h2>
+          <p>
+            Ending World has three games — 7 SANGAM, 7 CHETAK, and 7 SUPER. Players buy
+            ₹11 entries on digits 0–9. Draws run every 30 minutes from 9:00 AM to
+            9:00 PM IST, and each winning entry pays 2× stake into Winning Amount.
+          </p>
+        </section>
+        <section className="card" aria-label="Admin sync">
+          <h2>Admin sync</h2>
+          <p>
+            Dashboard, payouts, swaps, users, wallet amounts, QR sends, broadcasts,
+            statistics, and results read and write the same database as the player site.
+            Players see plain results only; swap information stays in this admin panel.
+          </p>
+        </section>
+      </div>
+    </section>
   );
 }

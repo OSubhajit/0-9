@@ -12,5 +12,5 @@
     "noEmit": true,
     "types": ["bun", "vite/client"]
   },
-  "include": ["client/src", "server/src", "vite.config.ts", "drizzle.config.ts"]
+  "include": ["client/src", "client/test", "server/src", "server/test", "vite.config.ts", "drizzle.config.ts"]
 }

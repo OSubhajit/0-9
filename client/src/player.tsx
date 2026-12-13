@@ -1,6 +1,8 @@
 import { useEffect, useRef, useState, type ReactNode } from "react";
 import { useMutation, useQuery, useQueryClient } from "@tanstack/react-query";
 import { api, type ApiResponse } from "./api";
+import { statePollMs, walletPollMs } from "./polling";
+import { nextDrawDaySuffix } from "./next-draw-label";
 import { applyBalances, applyDepositBalance } from "./balances";
 import { QrPanel } from "./qr";
 import { EndingWorldBanner, EndingWorldImage, PokerTableIntro } from "./endingworld";
@@ -314,8 +316,16 @@ export function PlayerApp(props: {
   // server data right away.
   const state = useQuery({
     queryKey: ["state", token],
-    queryFn: () => api.getState({ token }),
-    refetchInterval: 1000,
+    queryFn: ({ signal }) => api.getState({ token }, { signal }),
+    refetchInterval: (query) => statePollMs({
+      phase: query.state.data?.phase,
+      drawAt: query.state.data?.drawAt,
+      serverNow: query.state.data?.serverNow,
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
     initialData: () => readCachedState()?.data,
     initialDataUpdatedAt: () => readCachedState()?.at ?? 0,
   });
@@ -337,17 +347,28 @@ export function PlayerApp(props: {
   // for long even if a mutation's cache update is missed.
   const wallet = useQuery({
     queryKey: ["wallet", token],
-    queryFn: () => api.getWallet({ token }),
+    queryFn: ({ signal }) => api.getWallet({ token }, { signal }),
     enabled: !!user && token.length > 0,
-    refetchInterval: 5000,
+    refetchInterval: (query) => walletPollMs({
+      hasProcessingClaim: query.state.data?.withdrawals.some((w) => w.status === "processing"),
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
 
   // Notifications feed the unread badge on the Notifications tab.
   const notif = useQuery({
     queryKey: ["notifications", token],
-    queryFn: () => api.getNotifications({ token }),
+    queryFn: ({ signal }) => api.getNotifications({ token }, { signal }),
     enabled: !!user && token.length > 0,
-    refetchInterval: 5000,
+    refetchInterval: (query) => walletPollMs({
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const unreadCount = notif.data?.unreadCount ?? 0;
 
@@ -435,7 +456,7 @@ export function PlayerApp(props: {
   const nextDrawLabel = drawParts
     ? fmt12(drawParts.h, drawParts.mi)
     : nextParts
-      ? `${fmt12(nextParts.h, nextParts.mi)} (Tomorrow)`
+      ? `${fmt12(nextParts.h, nextParts.mi)}${nextDrawDaySuffix(data!.nextDrawAt!, serverNow)}`
       : "—";
   const countdownTarget =
     phase === "betting" || phase === "locked"
@@ -1164,7 +1185,7 @@ function SignupForm(props: {
   const [error, setError] = useState("");
 
   const requestOtp = useMutation({
-    mutationFn: async () => await api.requestOtp({ phone }),
+    mutationFn: async () => await api.requestOtp({ phone, purpose: "login" }),
     onSuccess: (res) => {
       setDemoCode(res.demoCode);
       setStep("otp");
@@ -1210,8 +1231,8 @@ function SignupForm(props: {
               );
               return;
             }
-            if (password.length < 4) {
-              setError("Create a password of at least 4 characters.");
+            if (password.length < 8) {
+              setError("Create a password of at least 8 characters.");
               return;
             }
             setError("");
@@ -1263,7 +1284,7 @@ function SignupForm(props: {
             name="password"
             type="password"
             autoComplete="new-password"
-            placeholder="At least 4 characters"
+            placeholder="At least 8 characters"
             value={password}
             onChange={(e) => setPassword(e.target.value)}
             className={inputCls}
@@ -1281,7 +1302,7 @@ function SignupForm(props: {
           onSubmit={(e) => {
             e.preventDefault();
             if (!/^\d{6}$/.test(code.trim())) {
-              setError("Enter the 6-digit OTP shown below.");
+              setError("Enter the 6-digit OTP.");
               return;
             }
             setError("");
@@ -1289,7 +1310,7 @@ function SignupForm(props: {
           }}
         >
           <p className="mono mt-2 border border-dashed border-[var(--accent)] px-3 py-2 text-center text-lg font-bold text-[var(--accent)]">
-            OTP for {phone}: {demoCode}
+            {demoCode ? `OTP for ${phone}: ${demoCode}` : `OTP sent to ${phone}`}
           </p>
           <label htmlFor="su-otp" className={labelCls}>
             Enter OTP to create your account
@@ -1361,7 +1382,7 @@ function LoginForm(props: {
   const [error, setError] = useState("");
 
   const requestOtp = useMutation({
-    mutationFn: async () => await api.requestOtp({ phone }),
+    mutationFn: async () => await api.requestOtp({ phone, purpose: "login" }),
     onSuccess: (res) => {
       setDemoCode(res.demoCode);
       setStep("otp");
@@ -1459,7 +1480,7 @@ function LoginForm(props: {
           onSubmit={(e) => {
             e.preventDefault();
             if (!/^\d{6}$/.test(code.trim())) {
-              setError("Enter the 6-digit OTP shown below.");
+              setError("Enter the 6-digit OTP.");
               return;
             }
             setError("");
@@ -1467,7 +1488,7 @@ function LoginForm(props: {
           }}
         >
           <p className="mono mt-2 border border-dashed border-[var(--accent)] px-3 py-2 text-center text-lg font-bold text-[var(--accent)]">
-            OTP for {phone}: {demoCode}
+            {demoCode ? `OTP for ${phone}: ${demoCode}` : `OTP sent to ${phone}`}
           </p>
           <label htmlFor="li-otp" className={labelCls}>
             Enter OTP
@@ -1597,7 +1618,7 @@ function ResetPasswordFlow(props: {
   const [error, setError] = useState("");
 
   const requestOtp = useMutation({
-    mutationFn: async () => await api.requestOtp({ phone }),
+    mutationFn: async () => await api.requestOtp({ phone, purpose: "reset" }),
     onSuccess: (res) => {
       setDemoCode(res.demoCode);
       setStep("otp");
@@ -1619,7 +1640,7 @@ function ResetPasswordFlow(props: {
     <div>
       <h2 className="text-lg font-bold">Reset password</h2>
       <p className="mt-1 text-sm text-[var(--dim)]">
-        Enter your registered mobile number, verify the OTP shown on screen, and set a new password.
+        Enter your registered mobile number, verify the OTP sent to that number, and set a new password.
       </p>
 
       {step === "phone" && (
@@ -1662,11 +1683,11 @@ function ResetPasswordFlow(props: {
           onSubmit={(e) => {
             e.preventDefault();
             if (!/^\d{6}$/.test(code.trim())) {
-              setError("Enter the 6-digit OTP shown below.");
+              setError("Enter the 6-digit OTP.");
               return;
             }
-            if (newPassword.length < 4) {
-              setError("New password must be at least 4 characters.");
+            if (newPassword.length < 8) {
+              setError("New password must be at least 8 characters.");
               return;
             }
             setError("");
@@ -1674,7 +1695,7 @@ function ResetPasswordFlow(props: {
           }}
         >
           <p className="mono mt-2 border border-dashed border-[var(--accent)] px-3 py-2 text-center text-lg font-bold text-[var(--accent)]">
-            OTP for {phone}: {demoCode}
+            {demoCode ? `OTP for ${phone}: ${demoCode}` : `OTP sent to ${phone}`}
           </p>
           <label htmlFor="rp-otp" className={labelCls}>
             Enter OTP
@@ -1697,7 +1718,7 @@ function ResetPasswordFlow(props: {
             name="newPassword"
             type="password"
             autoComplete="new-password"
-            placeholder="At least 4 characters"
+            placeholder="At least 8 characters"
             value={newPassword}
             onChange={(e) => setNewPassword(e.target.value)}
             className={inputCls}
@@ -1955,10 +1976,13 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   const wallet = useQuery({
     queryKey: ["wallet", token],
     queryFn: () => api.getWallet({ token }),
-    refetchInterval: (query) =>
-      query.state.data?.withdrawals.some((w) => w.status === "processing")
-        ? 2000
-        : 8000,
+    refetchInterval: (query) => walletPollMs({
+      hasProcessingClaim: query.state.data?.withdrawals.some((w) => w.status === "processing"),
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const data: Wallet | undefined = wallet.data;
 
@@ -2162,11 +2186,24 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
                       : "text-[var(--accent)]"
                 }`}
               >
-                {w.status.toUpperCase()}
-                {w.status === "paid" && w.paidAt
-                  ? ` · ${timeOf(w.paidAt)}`
-                  : ""}
+                {w.statusLabel}
+                {w.collectedAt ? ` · ${timeOf(w.collectedAt)}` : ""}
               </span>
+              {w.receiptId && (w.status === "processing" || w.status === "approved") && (
+                <button
+                  type="button"
+                  onClick={async () => {
+                    const r = await api.getWithdrawalReceiptPdf({ token, withdrawalId: w.id });
+                    const bytes = Uint8Array.from(atob(r.pdfBase64), (c) => c.charCodeAt(0));
+                    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+                    const a = document.createElement("a");
+                    a.href = url; a.download = `${r.receiptId}.pdf`; a.click();
+                    URL.revokeObjectURL(url);
+                  }}
+                >
+                  Download fresh receipt PDF (replaces QR)
+                </button>
+              )}
             </li>
           ))}
         </ul>
@@ -2261,8 +2298,13 @@ function NotificationsPanel({ token }: { token: string }) {
   const queryClient = useQueryClient();
   const q = useQuery({
     queryKey: ["notifications", token],
-    queryFn: () => api.getNotifications({ token }),
-    refetchInterval: 5000,
+    queryFn: ({ signal }) => api.getNotifications({ token }, { signal }),
+    refetchInterval: (query) => walletPollMs({
+      failureCount: query.state.fetchFailureCount,
+      visible: typeof document === "undefined" || document.visibilityState === "visible",
+    }),
+    refetchIntervalInBackground: false,
+    refetchOnWindowFocus: true,
   });
   const markRead = useMutation({
     mutationFn: async () => await api.markNotificationsRead({ token }),

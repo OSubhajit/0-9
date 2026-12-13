@@ -1,1 +1,54 @@
-{"buildCommand":"bun run build","installCommand":"bun install --frozen-lockfile","outputDirectory":"client/dist","rewrites":[{"destination":"/index.html","source":"/result-chart"},{"destination":"/index.html","source":"/my-account"},{"destination":"/index.html","source":"/about"},{"destination":"/index.html","source":"/profile"}]}
+{
+  "buildCommand": "bun run build",
+  "installCommand": "bun install --frozen-lockfile",
+  "outputDirectory": "client/dist",
+  "rewrites": [
+    {
+      "destination": "/index.html",
+      "source": "/result-chart"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/my-account"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/about"
+    },
+    {
+      "destination": "/index.html",
+      "source": "/profile"
+    }
+  ],
+  "headers": [
+    {
+      "source": "/(.*)",
+      "headers": [
+        {
+          "key": "Strict-Transport-Security",
+          "value": "max-age=31536000; includeSubDomains"
+        },
+        {
+          "key": "X-Content-Type-Options",
+          "value": "nosniff"
+        },
+        {
+          "key": "X-Frame-Options",
+          "value": "DENY"
+        },
+        {
+          "key": "Referrer-Policy",
+          "value": "strict-origin-when-cross-origin"
+        },
+        {
+          "key": "Permissions-Policy",
+          "value": "camera=(self), microphone=(), geolocation=(), payment=()"
+        },
+        {
+          "key": "Content-Security-Policy",
+          "value": "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline' https://fonts.googleapis.com; font-src 'self' https://fonts.gstatic.com; img-src 'self' data: blob:; media-src 'self' blob:; connect-src 'self' https://*.up.railway.app; frame-ancestors 'none'; base-uri 'self'; form-action 'self'"
+        }
+      ]
+    }
+  ]
+}

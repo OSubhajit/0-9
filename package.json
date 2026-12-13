@@ -7,10 +7,21 @@
     "dev": "vite --host 0.0.0.0",
     "build": "bun run typecheck && vite build",
     "typecheck": "tsc --noEmit",
-    "start": "bun run db:migrate && bun run server/src/index.ts",
+    "start": "bun run server/src/index.ts",
     "db:generate": "drizzle-kit generate",
     "db:migrate": "drizzle-kit migrate",
-    "db:studio": "drizzle-kit studio"
+    "db:studio": "drizzle-kit studio",
+    "test:atomic-draw-lock": "bun run server/test/atomic-draw-lock.test.ts",
+    "test:wallet-concurrency": "bun run server/test/wallet-concurrency.test.ts",
+    "test:claim-atomicity": "bun run server/test/claim-atomicity.test.ts",
+    "test:admin-claims-ui": "bun run client/test/claim-actions.test.ts",
+    "test:auth-security": "bun run server/test/auth-security.test.ts",
+    "test:performance": "bun run server/test/performance-benchmark.ts",
+    "test:polling": "bun run client/test/polling.test.ts",
+    "test:api-reliability": "bun run server/test/api-reliability.test.ts",
+    "test:database-integrity": "bun run server/test/database-integrity.test.ts",
+    "db:migrate:release": "bun run server/src/migrate.ts",
+    "dev:server": "bun run db:migrate:release && bun run server/src/index.ts"
   },
   "dependencies": {
     "@elysiajs/cors": "^1.4.1",
