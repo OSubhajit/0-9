@@ -1991,6 +1991,8 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
   const [wdAmount, setWdAmount] = useState("");
   const [wdError, setWdError] = useState("");
   const [wdDone, setWdDone] = useState("");
+  const [receiptBusy, setReceiptBusy] = useState<number | null>(null);
+  const [receiptErr, setReceiptErr] = useState("");
 
   // The withdrawal UPI is the registered UPI, shown read-only here.
   // It can only be changed in the Profile section — never in Wallet.
@@ -2194,16 +2196,23 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
               {w.receiptId && (w.status === "processing" || w.status === "approved") && (
                 <button
                   type="button"
+                  disabled={receiptBusy === w.id}
                   onClick={async () => {
-                    const r = await api.getWithdrawalReceiptPdf({ token, withdrawalId: w.id });
-                    const bytes = Uint8Array.from(atob(r.pdfBase64), (c) => c.charCodeAt(0));
-                    const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
-                    const a = document.createElement("a");
-                    a.href = url; a.download = `${r.receiptId}.pdf`; a.click();
-                    URL.revokeObjectURL(url);
+                    setReceiptBusy(w.id); setReceiptErr("");
+                    try {
+                      const r = await api.getWithdrawalReceiptPdf({ token, withdrawalId: w.id });
+                      const bytes = Uint8Array.from(atob(r.pdfBase64), (c) => c.charCodeAt(0));
+                      const url = URL.createObjectURL(new Blob([bytes], { type: "application/pdf" }));
+                      const a = document.createElement("a");
+                      a.href = url; a.download = `${r.receiptId}.pdf`; a.rel = "noopener";
+                      document.body.appendChild(a); a.click(); a.remove();
+                      setTimeout(() => URL.revokeObjectURL(url), 4000);
+                    } catch (e) {
+                      setReceiptErr(e instanceof Error ? e.message : "Receipt download failed.");
+                    } finally { setReceiptBusy(null); }
                   }}
                 >
-                  Download fresh receipt PDF (replaces QR)
+                  {receiptBusy === w.id ? "Preparing PDF…" : "Download fresh receipt PDF (replaces QR)"}
                 </button>
               )}
             </li>
@@ -2211,6 +2220,7 @@ function WalletPanel({ token, userUpi }: { token: string; userUpi: string }) {
         </ul>
       )}
 
+      {receiptErr && <p role="alert">{receiptErr}</p>}
       <PlayerQrSection token={token} />
 
       {/* Statement */}

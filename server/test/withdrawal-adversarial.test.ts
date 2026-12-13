@@ -152,6 +152,10 @@ async function main() {
       token: admin1.token, qrPayload: wd2.receiptQrPayload,
       idempotencyKey: crypto.randomUUID(),
     })).length > 0);
+  check("revoked receipt cannot be re-downloaded",
+    (await actErr("getWithdrawalReceiptPdf", {
+      token: player.token, withdrawalId: wd2.withdrawalId,
+    })).includes("revoked"));
   const walletBefore = await act("getWallet", { token: player.token });
   check("revoke does not refund or collect",
     walletBefore.withdrawals.find((w: any) => w.id === wd2.withdrawalId)?.status === "processing");

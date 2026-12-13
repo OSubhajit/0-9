@@ -4574,9 +4574,12 @@ export const Actions = {
         if (claim.status !== "processing" && claim.status !== "approved") {
           throw new Error(`Receipt is ${receiptStatusLabel(claim.status)} and cannot be downloaded again.`);
         }
+        if (claim.receiptRevokedAt) {
+          throw new Error("Receipt has been revoked by admin and cannot be downloaded.");
+        }
         const qrToken = randomBytes(32).toString("base64url");
         await tx.update(schema.withdrawals)
-          .set({ qrTokenHash: receiptTokenHash(qrToken), receiptExpiresAt: now + RECEIPT_TTL_MS, receiptRevokedAt: null })
+          .set({ qrTokenHash: receiptTokenHash(qrToken), receiptExpiresAt: now + RECEIPT_TTL_MS })
           .where(eq(schema.withdrawals.id, claim.id));
         return {
           receiptId: claim.receiptId,
