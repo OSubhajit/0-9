@@ -40,6 +40,7 @@ function readCachedState(): { data: State; at: number } | null {
 // which popup (signup vs login) is shown first — it is NOT a login: every
 // visit still requires the login/signup popup after the Terms popup.
 export const VISITED_KEY = "ng-unified-visited";
+export const TERMS_KEY = "ng-terms-accepted";
 export const BET = 11;
 const WIN_MULT = 2; // a win pays 2× the stake per winning entry (₹22 per ₹11 entry)
 const GAME_NAMES: Record<string, string> = {
@@ -201,7 +202,7 @@ export function PlayerApp(props: {
   // dashboard renders until the terms are accepted. Skipped on the
   // /my-account tab, where a guest must land on the login window.
   const [termsAccepted, setTermsAccepted] = useState(
-    () => !!props.startOnAccount,
+    () => !!props.startOnAccount || localStorage.getItem(TERMS_KEY) === "1",
   );
   // T&C "Back" dismisses the popup and the game is browsed as a guest;
   // the login popup only auto-opens after Accept.
@@ -546,6 +547,7 @@ export function PlayerApp(props: {
 
         <LoginBar
           user={user}
+          restoring={!!token && session.isPending && !user}
           deposit={data?.myDepositBalance ?? user?.depositBalance ?? 0}
           winning={data?.myWinningBalance ?? user?.winningBalance ?? 0}
           // Total amount is ALWAYS Qty x Rs.11, never the sum of stored
@@ -782,7 +784,7 @@ export function PlayerApp(props: {
       {/* 1) Terms popup — first thing on every visit. */}
       {!termsAccepted && !termsDismissed && (
         <TermsModal
-          onAccept={() => setTermsAccepted(true)}
+          onAccept={() => { localStorage.setItem(TERMS_KEY, "1"); setTermsAccepted(true); }}
           onBack={() => setTermsDismissed(true)}
         />
       )}
@@ -2677,7 +2679,7 @@ function BettingBoard(props: {
           <div>Qty.</div>
           <div>Amt.</div>
           <div>BUY</div>
-          <div>{drawTime}</div>
+          <div>Last Result</div>
         </div>
         {games.map((g) => {
           const st = status[g.game];
@@ -2788,6 +2790,7 @@ function BettingBoard(props: {
 // in this bar.
 function LoginBar(props: {
   user: SessionUser | null;
+  restoring?: boolean;
   deposit: number;
   winning: number;
   totalQty: number;
@@ -2806,7 +2809,12 @@ function LoginBar(props: {
   return (
     <section className="loginbar" aria-label="Your account">
       <div className="row1">
-        {props.user ? (
+        {props.restoring ? (
+          <div className="who">
+            Restoring your session…
+            <small>One moment.</small>
+          </div>
+        ) : props.user ? (
           <div className="who">
             👤 {props.user.name || props.user.phone}
             <small>
@@ -2823,7 +2831,7 @@ function LoginBar(props: {
           </div>
         )}
         <div className="acctbtns">
-          {props.user ? (
+          {props.restoring ? null : props.user ? (
             <button className="btn-login" type="button" onClick={props.onLogout}>
               Logout
             </button>
@@ -2910,7 +2918,7 @@ export function FooterNav(props: {
         MY ACCOUNT
       </button>
       <button className="btn-nav" type="button" onClick={props.onProfile}>
-        Profile
+        PROFILE
       </button>
       <button className="btn-nav" type="button" onClick={props.onAbout}>
         ABOUT

@@ -196,7 +196,7 @@ button,[role="button"],input:not([type="checkbox"]){min-height:2rem}
 .grow>.c-buy{padding:4px 2px}
 .c-buy .buybtn{width:100%;background:#fff;color:#111;border:1.5px solid #4a4a4a;border-radius:6px;font-weight:900;font-size:clamp(8px,1.4vw,12px);line-height:1.2;padding:2px 1px;cursor:pointer}
 .c-buy .buybtn:hover:not(:disabled){background:#fef9c3}
-.c-buy .buybtn:disabled{opacity:.5;cursor:not-allowed;filter:none}
+.c-buy .buybtn:disabled{opacity:.85;color:#374151;background:#e5e7eb;cursor:not-allowed;filter:none}
 /* Whole-row colours, exactly like the preview: crimson / lime / blue
    across the entire row, name cell included (no more teal/green/purple
    name cells, no white pill on the sub-name). */

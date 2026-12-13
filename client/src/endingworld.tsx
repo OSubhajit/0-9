@@ -240,11 +240,11 @@ export function EndingWorldBanner(props: {
               <div className="val">{props.nextDraw}</div>
             </div>
             <div className="infobox ib-green">
-              <div className="lab">Today Date</div>
+              <div className="lab">Date</div>
               <div className="val">{props.todayDate}</div>
             </div>
             <div className="infobox ib-pink">
-              <div className="lab">Now Time</div>
+              <div className="lab">Time</div>
               <div className="val">{props.nowTime}</div>
             </div>
             <div className="infobox ib-orange">
@@ -303,11 +303,11 @@ export function EndingWorldBanner(props: {
             <div className="val">{props.nextDraw}</div>
           </div>
           <div className="infobox ib-green">
-            <div className="lab">Today Date</div>
+            <div className="lab">Date</div>
             <div className="val">{props.todayDate}</div>
           </div>
           <div className="infobox ib-pink">
-            <div className="lab">Now Time</div>
+            <div className="lab">Time</div>
             <div className="val">{props.nowTime}</div>
           </div>
           <div className="infobox ib-orange">

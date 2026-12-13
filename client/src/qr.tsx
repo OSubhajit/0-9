@@ -249,7 +249,7 @@ export function QrScanner({ onCode }: { onCode: (code: string) => void }) {
         <button
           type="button"
           onClick={start}
-          className="border border-[var(--accent)] px-3 py-2 text-sm font-bold text-[var(--accent)]"
+          className="border border-[#8a6d00] bg-[#fff3c4] px-3 py-2 text-sm font-bold text-[#5c4a00]"
         >
           Open camera scanner
         </button>
